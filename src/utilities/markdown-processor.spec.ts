@@ -377,11 +377,12 @@ describe('MarkdownProcessor', () => {
       );
     });
 
-    it('logs error if markdown write fails', async () => {
+    it('throws if markdown write fails', async () => {
       const err = new Error('Write failed');
       vi.spyOn(safeFiles, 'writeFile').mockRejectedValue(err);
-      await processor.generateMarkdownFromTree([], buildConfig);
-      expect(logSpy.error).toHaveBeenCalledWith('Failed to write Project.md', err);
+      await expect(processor.generateMarkdownFromTree([], buildConfig)).rejects.toThrow(
+        'Write failed',
+      );
     });
   });
 

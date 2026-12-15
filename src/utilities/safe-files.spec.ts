@@ -93,9 +93,9 @@ describe('SafeFiles', () => {
     expect(fsExtra.mkdirp).toHaveBeenCalledWith('/some/new/path');
   });
 
-  it('createDir should fail gracefully with log', async () => {
+  it('createDir should log and throw on failure', async () => {
     (fsExtra.mkdirp as Mock).mockRejectedValue(fsError);
-    await safeFiles.createDir('/some/new/path');
+    await expect(safeFiles.createDir('/some/new/path')).rejects.toThrow(fsError);
     expect(fsExtra.mkdirp).toHaveBeenCalledWith('/some/new/path');
     expect(mockLogger.error).toHaveBeenCalledWith(
       expect.stringContaining('Error creating directory'),
@@ -118,11 +118,10 @@ describe('SafeFiles', () => {
     expect(result).toBe(true);
   });
 
-  it('emptySubFolder should fail gracefully and log if emptyDir throws', async () => {
+  it('emptySubFolder should log and throw if emptyDir throws', async () => {
     const dir = `${process.cwd()}/subfolder`;
     (fsExtra.emptyDir as Mock).mockRejectedValue(fsError);
-    const result = await safeFiles.emptySubFolder(dir);
-    expect(result).toBe(false);
+    await expect(safeFiles.emptySubFolder(dir)).rejects.toThrow(fsError);
     expect(mockLogger.error).toHaveBeenCalledWith(
       expect.stringContaining('Error emptying directory'),
       fsError,
@@ -142,9 +141,9 @@ describe('SafeFiles', () => {
     expect(fsExtra.copy).toHaveBeenCalledWith('/src', '/dest', { filter });
   });
 
-  it('copyFile should log error on failure', async () => {
+  it('copyFile should log and throw on failure', async () => {
     (fsExtra.copy as Mock).mockRejectedValue(fsError);
-    await safeFiles.copyFile('/bad/src', '/bad/dest');
+    await expect(safeFiles.copyFile('/bad/src', '/bad/dest')).rejects.toThrow(fsError);
     expect(mockLogger.error).toHaveBeenCalledWith(
       expect.stringContaining('Error copying file from'),
       fsError,
@@ -156,9 +155,9 @@ describe('SafeFiles', () => {
     expect(fs.unlink).toHaveBeenCalledWith('/some/file.txt');
   });
 
-  it('removeFile should log error on failure', async () => {
+  it('removeFile should log and throw on failure', async () => {
     (fs.unlink as Mock).mockRejectedValue(fsError);
-    await safeFiles.removeFile('/bad/file.txt');
+    await expect(safeFiles.removeFile('/bad/file.txt')).rejects.toThrow(fsError);
     expect(mockLogger.error).toHaveBeenCalledWith(
       expect.stringContaining('Error removing file'),
       fsError,
@@ -170,9 +169,9 @@ describe('SafeFiles', () => {
     expect(fsExtra.remove).toHaveBeenCalledWith('/some/dir');
   });
 
-  it('removeDir should log error on failure', async () => {
+  it('removeDir should log and throw on failure', async () => {
     (fsExtra.remove as Mock).mockRejectedValue(fsError);
-    await safeFiles.removeDir('/bad/dir');
+    await expect(safeFiles.removeDir('/bad/dir')).rejects.toThrow(fsError);
     expect(mockLogger.error).toHaveBeenCalledWith(
       expect.stringContaining('Error removing directory'),
       fsError,
@@ -184,9 +183,9 @@ describe('SafeFiles', () => {
     expect(fs.access).toHaveBeenCalledWith('/some/file.txt');
   });
 
-  it('accessFile should log error on failure', async () => {
+  it('accessFile should log and throw on failure', async () => {
     (fs.access as Mock).mockRejectedValue(fsError);
-    await safeFiles.accessFile('/inaccessible/file.txt');
+    await expect(safeFiles.accessFile('/inaccessible/file.txt')).rejects.toThrow(fsError);
     expect(mockLogger.error).toHaveBeenCalledWith(
       expect.stringContaining('Error accessing file'),
       fsError,
@@ -230,9 +229,9 @@ describe('SafeFiles', () => {
     expect(fs.writeFile).toHaveBeenCalledWith('/file.txt', 'data');
   });
 
-  it('writeFile should log error on failure', async () => {
+  it('writeFile should log and throw on failure', async () => {
     (fs.writeFile as Mock).mockRejectedValue(fsError);
-    await safeFiles.writeFile('/bad/file.txt', 'oops');
+    await expect(safeFiles.writeFile('/bad/file.txt', 'oops')).rejects.toThrow(fsError);
     expect(mockLogger.error).toHaveBeenCalledWith(
       expect.stringContaining('Error writing file'),
       fsError,
@@ -256,18 +255,18 @@ describe('SafeFiles', () => {
     );
   });
 
-  it('ensureDir should ensure directory exists', async () => {
-    await safeFiles.ensureDir('/some/dir');
-    expect(fsExtra.ensureDir).toHaveBeenCalledWith('/some/dir');
-  });
-
-  it('ensureDir should log error on failure', async () => {
+  it('ensureDir should log and throw on failure', async () => {
     (fsExtra.ensureDir as Mock).mockRejectedValue(fsError);
-    await safeFiles.ensureDir('/bad/dir');
+    await expect(safeFiles.ensureDir('/bad/dir')).rejects.toThrow(fsError);
     expect(mockLogger.error).toHaveBeenCalledWith(
       expect.stringContaining('Error ensuring directory'),
       fsError,
     );
+  });
+
+  it('ensureDir should ensure directory exists', async () => {
+    await safeFiles.ensureDir('/some/dir');
+    expect(fsExtra.ensureDir).toHaveBeenCalledWith('/some/dir');
   });
 });
 

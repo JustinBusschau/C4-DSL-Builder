@@ -154,7 +154,7 @@ describe('CacheManager', () => {
     expect(warnSpy).toHaveBeenCalledWith(`Cannot mark file as processed: ${invalidPath}`);
   });
 
-  it('should log error if persisting cache fails', async () => {
+  it('should log and throw if persisting cache fails', async () => {
     const errorSpy = vi.spyOn(logger, 'error');
 
     // Simulate failure by setting directory as file
@@ -163,7 +163,7 @@ describe('CacheManager', () => {
     const badManager = new CacheManager(badPath, safeFiles, logger);
 
     await badManager.markProcessed(testFilePath); // should succeed
-    await badManager.persist(); // will fail
+    await expect(badManager.persist()).rejects.toThrow();
 
     expect(errorSpy).toHaveBeenCalledWith(
       expect.stringContaining('Error writing file:'),

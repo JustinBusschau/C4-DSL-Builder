@@ -31,6 +31,7 @@ export class PdfProcessor extends ProcessorBase {
       await this.safeFiles.writeFile(tmpPath, PDF);
     } catch (err) {
       this.logger.error(`Failed to write temporary file ${buildConfig.projectName}_TEMP.md`, err);
+      throw err;
     }
 
     try {
@@ -62,13 +63,13 @@ export class PdfProcessor extends ProcessorBase {
       this.logger.info(`Wrote ${buildConfig.projectName}.pdf to ${outPath}`);
     } catch (error) {
       this.logger.error(`Error creating PDF output file: ${outPath}`, error);
-      return;
-    }
-
-    try {
-      await this.safeFiles.removeFile(tmpPath);
-    } catch (error) {
-      this.logger.error(`Failed to remove temporary file ${tmpPath}`, error);
+      throw error;
+    } finally {
+      try {
+        await this.safeFiles.removeFile(tmpPath);
+      } catch (error) {
+        this.logger.error(`Failed to remove temporary file ${tmpPath}`, error);
+      }
     }
   }
 
