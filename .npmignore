@@ -1,72 +1,56 @@
-#Linux core files
-service.core*.*
+# This package is CLI-only. The published contents are primarily controlled by
+# the "files" field in package.json (lib/ and template/). This .npmignore is a
+# defence-in-depth backstop because .npmignore overrides .gitignore when present.
+# Do not ignore lib/ or template/.
 
-# compiled output
-**/lib
-**/node_modules
-**/Example
-**/coverage
+# Local/dev artefacts
+coverage/
+lib-cov/
+node_modules/
+docs/
+src/
+Example/
+mock-distFolder/
+__temp__/
+.temp/
+.tmp/
+
+# Tests and reports
+*.spec.ts
+*.spec.js
+/coverage
+/junit.xml
+/coverage/sonar-report.xml
+report.[0-9]*.[0-9]*.[0-9]*.[0-9]*.json
+
+# Build/tooling metadata not needed at runtime
 *.tsbuildinfo
+docker-compose.yml
+sonar-project.properties
+eslint.config.mjs
+vite.config.ts
+tsconfig.json
+.prettierrc
+.nvmrc
+.cursorrules
+AI_INSTRUCTIONS.md
+ai_recommendations.md
+prompt.md
+JUSTIN.help.md
 
-# Logs
-logs
+# IDE/editor/OS
+.vscode/
+.idea/
+.DS_Store
 *.log
 npm-debug.log*
 pnpm-debug.log*
 yarn-debug.log*
 yarn-error.log*
-lerna-debug.log*
 
-# OS
-.DS_Store
-
-# Tests
-/coverage
-/junit.xml
-__temp__/
-
-# IDEs and editors
-/.idea
-.project
-.classpath
-.c9/
-*.launch
-.settings/
-*.sublime-workspace
-
-# IDE - VSCode
-.vscode/
-.vscode/*
-!.vscode/settings.json
-!.vscode/tasks.json
-!.vscode/launch.json
-!.vscode/extensions.json
-
-# dotenv environment variable files
+# Environment and local config
 .env
-.env.development.local
-.env.test.local
-.env.production.local
-.env.local
-.env.stage.*
-.nvmrc
+.env.*
+.env.*.local
 .c4*
-/*.md
-
-# temp directory
-.temp
-.tmp
-
-# Runtime data
-pids
-*.pid
-*.seed
-*.pid.lock
-
-# Diagnostic reports (https://nodejs.org/api/report.html)
-report.[0-9]*.[0-9]*.[0-9]*.[0-9]*.json
-
-# Some specific things for NPM to ignore
-docs/
-/src/
-!.gitignore
+.github/

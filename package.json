@@ -2,10 +2,14 @@
   "name": "c4dslbuilder",
   "version": "0.3.0",
   "description": "A CLI tool designed to compile a folder structure of markdowns and mermaid files into a site, pdf, single file markdown or a collection of markdowns with links - inspired by c4builder",
-  "main": "index.js",
+  "main": "lib/index.js",
   "bin": {
     "c4dslbuilder": "lib/index.js"
   },
+  "files": [
+    "lib/",
+    "template/"
+  ],
   "type": "module",
   "homepage": "https://JustinBusschau.github.io/C4-DSL-Builder/",
   "author": "Justin Busschau",
