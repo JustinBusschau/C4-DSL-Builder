@@ -6,6 +6,7 @@ import { CliLogger } from './cli-logger.js';
 type CacheFileData = {
   version: number;
   files: Record<string, string>;
+  fingerprint?: string;
 };
 
 export class CacheManager {
@@ -18,7 +19,7 @@ export class CacheManager {
     private readonly logger: CliLogger = new CliLogger(CacheManager.name),
   ) {}
 
-  async loadCache(): Promise<void> {
+  async loadCache(expectedFingerprint?: string): Promise<void> {
     const exists = await this.safeFiles.pathExists(this.cacheFilePath);
     if (!exists) {
       this.logger.info(`No existing cache file found at ${this.cacheFilePath}`);
@@ -34,6 +35,11 @@ export class CacheManager {
     try {
       const parsed: CacheFileData = JSON.parse(raw);
       if (parsed.version === this.cacheVersion && typeof parsed.files === 'object') {
+        if (expectedFingerprint && parsed.fingerprint !== expectedFingerprint) {
+          this.logger.info('Cache fingerprint mismatch. Ignoring existing cache.');
+          this.cache = { version: this.cacheVersion, files: {}, fingerprint: expectedFingerprint };
+          return;
+        }
         this.cache = parsed;
         this.logger.info(`Loaded cache from ${this.cacheFilePath}`);
       } else {
@@ -42,6 +48,10 @@ export class CacheManager {
     } catch (error) {
       this.logger.error(`Failed to parse cache file: ${this.cacheFilePath}`, error);
     }
+  }
+
+  setFingerprint(fingerprint: string): void {
+    this.cache.fingerprint = fingerprint;
   }
 
   async hasChanged(filePath: string): Promise<boolean> {

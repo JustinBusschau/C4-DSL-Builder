@@ -41,6 +41,7 @@ vi.mock('chalk', () => ({
     grey: (txt: string) => txt,
     blue: (txt: string) => txt,
     yellow: (txt: string) => txt,
+    red: (txt: string) => txt,
     bgGreen: (txt: string) => txt,
     cyan: (txt: string) => txt,
     bold: { cyan: (txt: string) => txt },
@@ -557,5 +558,98 @@ describe('CLI integration tests', () => {
     expect(mockLogger.log).toHaveBeenCalledWith(
       expect.stringContaining('Port 3030 is busy. Using available port 4040 instead.'),
     );
+  });
+
+  it('marks watch UI as error when a rebuild fails', async () => {
+    const prepareMock = vi
+      .fn()
+      .mockResolvedValueOnce(undefined)
+      .mockRejectedValueOnce(new Error('boom'));
+    SiteProcessor.prototype.prepareSite = prepareMock;
+
+    let rebuildCallback: (() => void) | undefined;
+    const ui = {
+      start: vi.fn(),
+      stop: vi.fn(),
+      log: vi.fn(),
+      updateStatus: vi.fn(),
+      onRebuildRequest: undefined as (() => void) | undefined,
+    };
+
+    const { WatchModeUI: WatchModeUIClass } = await import('../utilities/watch-mode-ui.js');
+    vi.mocked(WatchModeUIClass).mockImplementation(() => {
+      Object.defineProperty(ui, 'onRebuildRequest', {
+        set(fn: () => void) {
+          rebuildCallback = fn;
+        },
+        get() {
+          return rebuildCallback;
+        },
+        configurable: true,
+      });
+      // eslint-disable-next-line @typescript-eslint/no-explicit-any
+      return ui as any;
+    });
+
+    process.argv = ['node', 'cli', 'site', '--watch'];
+    const { run } = await import('./cli.js');
+    await run(logSpy);
+
+    rebuildCallback?.();
+    await new Promise((resolve) => setTimeout(resolve, 100));
+
+    expect(ui.updateStatus).toHaveBeenCalledWith('error');
+    expect(mockLogger.error).toHaveBeenCalledWith('Watch rebuild failed.', expect.any(Error));
+  });
+
+  it('queues a rebuild request when one is already in progress', async () => {
+    let resolveFirst: (() => void) | undefined;
+    const firstBuild = new Promise<void>((resolve) => {
+      resolveFirst = resolve;
+    });
+    const prepareMock = vi
+      .fn()
+      .mockResolvedValueOnce(undefined) // initial build
+      .mockImplementationOnce(() => firstBuild) // first manual rebuild
+      .mockResolvedValueOnce(undefined); // queued rebuild
+    SiteProcessor.prototype.prepareSite = prepareMock;
+
+    let rebuildCallback: (() => void) | undefined;
+    const ui = {
+      start: vi.fn(),
+      stop: vi.fn(),
+      log: vi.fn(),
+      updateStatus: vi.fn(),
+      onRebuildRequest: undefined as (() => void) | undefined,
+    };
+
+    const { WatchModeUI: WatchModeUIClass } = await import('../utilities/watch-mode-ui.js');
+    vi.mocked(WatchModeUIClass).mockImplementation(() => {
+      Object.defineProperty(ui, 'onRebuildRequest', {
+        set(fn: () => void) {
+          rebuildCallback = fn;
+        },
+        get() {
+          return rebuildCallback;
+        },
+        configurable: true,
+      });
+      // eslint-disable-next-line @typescript-eslint/no-explicit-any
+      return ui as any;
+    });
+
+    process.argv = ['node', 'cli', 'site', '--watch'];
+    const { run } = await import('./cli.js');
+    await run(logSpy);
+
+    rebuildCallback?.();
+    rebuildCallback?.();
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    expect(prepareMock).toHaveBeenCalledTimes(2);
+
+    resolveFirst?.();
+    await new Promise((resolve) => setTimeout(resolve, 100));
+
+    expect(prepareMock).toHaveBeenCalledTimes(3);
   });
 });

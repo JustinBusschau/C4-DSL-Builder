@@ -777,6 +777,65 @@ describe('SiteProcessor', () => {
     expect(sidebarWrite?.[1]).toContain('* [api.v2](api.v2/api.v2)');
   });
 
+  it('rewrites linked image paths relative to the generated nested page, not the dist root', async () => {
+    (safeFiles.generateTree as unknown as Mock).mockResolvedValue([
+      {
+        dir: 'root/sub',
+        name: 'SubPage',
+        level: 1,
+        parent: 'root',
+        mdFiles: [
+          {
+            name: 'sub.md',
+            content: '![Diagram](../images/pic.png)',
+          },
+        ],
+        mmdFiles: [],
+        descendants: [],
+      },
+    ]);
+
+    (safeFiles.pathExists as unknown as Mock).mockResolvedValue(true);
+    (safeFiles.readFileAsString as unknown as Mock).mockResolvedValue('# Content');
+    (safeFiles.copyFile as unknown as Mock).mockResolvedValue(undefined);
+    (safeFiles.ensureDir as unknown as Mock).mockResolvedValue(undefined);
+    (safeFiles.writeFile as unknown as Mock).mockResolvedValue(undefined);
+
+    await processor.prepareSite({ ...buildConfig, generateWebsite: true, distFolder: 'dist' });
+
+    const pageWrite = (safeFiles.writeFile as unknown as Mock).mock.calls.find((call) =>
+      String(call[0]).endsWith(path.join('dist', 'sub', 'SubPage.md')),
+    );
+    expect(pageWrite).toBeDefined();
+    expect(String(pageWrite?.[1])).toContain('](../images/pic.png)');
+    expect(String(pageWrite?.[1])).not.toContain('](images/pic.png)');
+  });
+
+  it('persists the cache after a successful build', async () => {
+    (safeFiles.generateTree as unknown as Mock).mockResolvedValue([
+      {
+        dir: 'root',
+        name: 'Home',
+        level: 0,
+        parent: null,
+        mdFiles: [{ name: 'Home.md', content: '# Home' }],
+        mmdFiles: [],
+        descendants: [],
+      },
+    ]);
+    (safeFiles.pathExists as unknown as Mock).mockResolvedValue(false);
+    (safeFiles.readFileAsString as unknown as Mock).mockResolvedValue('# Home');
+    (safeFiles.ensureDir as unknown as Mock).mockResolvedValue(undefined);
+    (safeFiles.writeFile as unknown as Mock).mockResolvedValue(undefined);
+
+    await processor.prepareSite(buildConfig, false);
+
+    const cacheWrite = (safeFiles.writeFile as unknown as Mock).mock.calls.find((call) =>
+      String(call[0]).endsWith('.c4dslbuilder.cache.json'),
+    );
+    expect(cacheWrite).toBeDefined();
+  });
+
   it('handles null mdFiles and mmdFiles in root branch', async () => {
     const mockTree = [
       {

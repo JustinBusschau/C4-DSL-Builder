@@ -222,24 +222,54 @@ export function registerCommands(logger: CliLogger = new CliLogger('CLI.register
 
       if (options.watch) {
         watchUI = new WatchModeUI(buildConfig.servePort, logger);
-        watchUI.onRebuildRequest = () => {
-          void (async () => {
-            watchUI?.updateStatus('building');
-            watchUI?.log(chalk.cyan('Manual rebuild triggered'));
-            await site.prepareSite(buildConfig, false);
+        let buildInProgress = false;
+        let buildPending = false;
+        let pendingLabel = 'Rebuilding site...';
+        let pendingBuild: (() => Promise<void>) | null = null;
+
+        const runQueuedBuild = async (label: string, build: () => Promise<void>): Promise<void> => {
+          if (buildInProgress) {
+            buildPending = true;
+            pendingLabel = label;
+            pendingBuild = build;
+            return;
+          }
+
+          buildInProgress = true;
+          watchUI?.updateStatus('building');
+          watchUI?.log(chalk.yellow(label));
+          try {
+            await build();
             watchUI?.updateStatus('watching');
             watchUI?.log(chalk.green('Build complete'));
-          })();
+          } catch (error) {
+            watchUI?.updateStatus('error');
+            watchUI?.log(chalk.red('Build failed'));
+            logger.error('Watch rebuild failed.', error);
+          } finally {
+            buildInProgress = false;
+            if (buildPending && pendingBuild) {
+              buildPending = false;
+              const nextLabel = pendingLabel;
+              const nextBuild = pendingBuild;
+              pendingBuild = null;
+              void runQueuedBuild(nextLabel, nextBuild);
+            }
+          }
+        };
+
+        watchUI.onRebuildRequest = () => {
+          void runQueuedBuild('Manual rebuild triggered', async () => {
+            await site.prepareSite(buildConfig, false);
+          });
         };
         watchUI.start();
 
         const sourceWatcher: FSWatcher = chokidar.watch(buildConfig.rootFolder, sourceWatchOptions);
         const debouncedSiteBuild = debounce(async () => {
-          watchUI?.updateStatus('building');
-          watchUI?.log(chalk.yellow('Rebuilding site...'));
-          await site.prepareSite(buildConfig, false);
-          watchUI?.updateStatus('watching');
-          watchUI?.log(chalk.green('Build complete'));
+          await runQueuedBuild('Rebuilding site...', async () => {
+            await site.prepareSite(buildConfig, false);
+          });
         }, 300);
         sourceWatcher
           .on('ready', () => watchUI?.log(chalk.green('Ready watching files')))
@@ -254,19 +284,17 @@ export function registerCommands(logger: CliLogger = new CliLogger('CLI.register
           dslWatchOptions,
         );
         const debouncedDslBuild = debounce(async () => {
-          watchUI?.updateStatus('building');
-          watchUI?.log(chalk.yellow('Regenerating diagrams from DSL...'));
-          const structurizr = new Structurizr();
-          await structurizr.extractMermaidDiagramsFromDsl(
-            buildConfig.dslCli,
-            buildConfig.rootFolder,
-            buildConfig.workspaceDsl,
-          );
-          watchUI?.log(chalk.yellow('Clearing cache and rebuilding...'));
-          await site.clearCache();
-          await site.prepareSite(buildConfig, false);
-          watchUI?.updateStatus('watching');
-          watchUI?.log(chalk.green('Build complete'));
+          await runQueuedBuild('Regenerating diagrams from DSL...', async () => {
+            const structurizr = new Structurizr();
+            await structurizr.extractMermaidDiagramsFromDsl(
+              buildConfig.dslCli,
+              buildConfig.rootFolder,
+              buildConfig.workspaceDsl,
+            );
+            watchUI?.log(chalk.yellow('Clearing cache and rebuilding...'));
+            await site.clearCache();
+            await site.prepareSite(buildConfig, false);
+          });
         }, 300);
         dslWatcher.on('change', async (filepath: string) => {
           watchUI?.log(chalk.gray(`${filepath} changed (DSL)`));

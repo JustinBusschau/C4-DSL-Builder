@@ -315,7 +315,10 @@ export class ProcessorBase {
           continue;
         }
         await this.safeFiles.copyFile(linkedItem.absolutePath, linkedItem.destPath);
-        linkedItem.node.url = linkedItem.relativePath;
+        const pageOutputDir = buildConfig.generateWebsite
+          ? path.resolve(contentLocation.replace(buildConfig.rootFolder, buildConfig.distFolder))
+          : path.resolve(buildConfig.distFolder);
+        linkedItem.node.url = path.relative(pageOutputDir, linkedItem.destPath);
         if (linkedItem.node.type === 'image') {
           linkedItem.node.alt =
             linkedItem.node.alt ??
