@@ -74,6 +74,14 @@ describe('PdfProcessor', () => {
   });
 
   describe('generateMarkdownFromTree', () => {
+    it('does not mutate the caller build config', async () => {
+      const config = { ...buildConfig, embedMermaidDiagrams: true };
+
+      await processor.generatePdfFromTree([], config);
+
+      expect(config.embedMermaidDiagrams).toBe(true);
+    });
+
     it('generates README.md with headers and table of contents', async () => {
       const tree: TreeItem[] = [
         {

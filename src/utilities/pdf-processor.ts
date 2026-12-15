@@ -19,18 +19,18 @@ export class PdfProcessor extends ProcessorBase {
   }
 
   async generatePdfFromTree(tree: TreeItem[], buildConfig: BuildConfig): Promise<void> {
-    buildConfig.embedMermaidDiagrams = false;
+    const pdfConfig: BuildConfig = { ...buildConfig, embedMermaidDiagrams: false };
 
-    let PDF = this.generateDocumentHeader(tree, buildConfig);
-    PDF += await this.buildDocumentBody(tree, buildConfig);
+    let PDF = this.generateDocumentHeader(tree, pdfConfig);
+    PDF += await this.buildDocumentBody(tree, pdfConfig);
 
     // temp MD file
-    const tmpPath = path.join(buildConfig.distFolder, `${buildConfig.projectName}_TEMP.md`);
-    const outPath = path.join(buildConfig.distFolder, `${buildConfig.projectName}.pdf`);
+    const tmpPath = path.join(pdfConfig.distFolder, `${pdfConfig.projectName}_TEMP.md`);
+    const outPath = path.join(pdfConfig.distFolder, `${pdfConfig.projectName}.pdf`);
     try {
       await this.safeFiles.writeFile(tmpPath, PDF);
     } catch (err) {
-      this.logger.error(`Failed to write temporary file ${buildConfig.projectName}_TEMP.md`, err);
+      this.logger.error(`Failed to write temporary file ${pdfConfig.projectName}_TEMP.md`, err);
       throw err;
     }
 
@@ -40,7 +40,7 @@ export class PdfProcessor extends ProcessorBase {
           path: tmpPath,
         },
         {
-          stylesheet: [path.join(buildConfig.rootFolder, buildConfig.pdfCss)],
+          stylesheet: [path.join(pdfConfig.rootFolder, pdfConfig.pdfCss)],
           pdf_options: {
             scale: 1,
             displayHeaderFooter: false,
@@ -60,7 +60,7 @@ export class PdfProcessor extends ProcessorBase {
           dest: outPath,
         },
       );
-      this.logger.info(`Wrote ${buildConfig.projectName}.pdf to ${outPath}`);
+      this.logger.info(`Wrote ${pdfConfig.projectName}.pdf to ${outPath}`);
     } catch (error) {
       this.logger.error(`Error creating PDF output file: ${outPath}`, error);
       throw error;
