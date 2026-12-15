@@ -31,11 +31,11 @@ export class ProjectCreator {
   }
 
   async isValidProjectFolderName(name: string): Promise<boolean | string> {
-    if (!/^[a-zA-Z0-9_-]{2,}$/.test(name)) {
-      return 'Name must be at least 2 characters and contain only letters, numbers, hyphens, or underscores';
+    if (!/^[\w\s-]{2,}$/.test(name.trim())) {
+      return 'Name must be at least 2 characters and contain only letters, numbers, spaces, hyphens, or underscores';
     }
 
-    const targetPath = path.resolve(process.cwd(), name);
+    const targetPath = path.resolve(process.cwd(), name.trim());
     const folderExists = await this.safeFiles.pathExists(targetPath);
     if (folderExists) {
       return 'A folder with this name already exists';
