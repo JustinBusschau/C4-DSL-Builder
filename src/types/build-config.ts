@@ -5,7 +5,7 @@ export type BuildConfig = {
   rootFolder: string;
   distFolder: string;
   embedMermaidDiagrams: boolean;
-  dslCli: 'structurizr-cli' | 'docker';
+  dslCli: 'structurizr' | 'docker';
   workspaceDsl: string;
   pdfCss: string;
   servePort: number;

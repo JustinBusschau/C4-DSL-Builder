@@ -262,9 +262,9 @@ export class ConfigManager {
       {
         type: 'list',
         name: 'dslCli',
-        message: 'Which Structurizr CLI would you prefer to use:',
-        choices: ['structurizr-cli', 'docker'],
-        default: this.getStrConfigValue('dslCli') || 'structurizr-cli',
+        message: 'Which Structurizr installation would you prefer to use:',
+        choices: ['structurizr', 'docker'],
+        default: this.getStrConfigValue('dslCli') === 'docker' ? 'docker' : 'structurizr',
       },
       {
         type: 'input',
@@ -371,7 +371,7 @@ export class ConfigManager {
       homepageName: this.getStrConfigValue('homepageName'),
       rootFolder: this.getStrConfigValue('rootFolder'),
       distFolder: this.getStrConfigValue('distFolder'),
-      dslCli: this.getStrConfigValue('dslCli') === 'docker' ? 'docker' : 'structurizr-cli',
+      dslCli: this.getStrConfigValue('dslCli') === 'docker' ? 'docker' : 'structurizr',
       workspaceDsl: this.getStrConfigValue('workspaceDsl'),
       embedMermaidDiagrams: this.getBoolConfigValue('embedMermaidDiagrams'),
       pdfCss: this.getStrConfigValue('pdfCss'),
