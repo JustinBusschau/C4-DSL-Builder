@@ -50,8 +50,20 @@ export class ProcessorBase {
     return !url.startsWith('http');
   }
 
+  private isInsideRoot(absolutePath: string, rootFolder: string): boolean {
+    const relative = path.relative(path.resolve(rootFolder), path.resolve(absolutePath));
+    return (
+      relative === '' ||
+      (!relative.startsWith(`..${path.sep}`) && relative !== '..' && !path.isAbsolute(relative))
+    );
+  }
+
   private toDistPath(absolutePath: string, buildConfig: BuildConfig): string {
-    return absolutePath.replace(buildConfig.rootFolder, buildConfig.distFolder);
+    const relative = path.relative(
+      path.resolve(buildConfig.rootFolder),
+      path.resolve(absolutePath),
+    );
+    return path.resolve(buildConfig.distFolder, relative);
   }
 
   private toDistRelative(destPath: string, buildConfig: BuildConfig): string {
@@ -83,6 +95,11 @@ export class ProcessorBase {
       }
 
       const absolutePath = path.resolve(contentLocation, node.url);
+      if (!this.isInsideRoot(absolutePath, buildConfig.rootFolder)) {
+        this.logger.warn(`Linked mermaid file is outside the allowed root folder: ${absolutePath}`);
+        return;
+      }
+
       const destPath = this.toDistPath(absolutePath, buildConfig).replace('.mmd', '.svg');
       mmdFiles.push({
         node,
@@ -196,7 +213,7 @@ export class ProcessorBase {
   async embedLinkedMermaidFiles(
     markdownContent: Root,
     contentLocation: string,
-    _buildConfig: BuildConfig,
+    buildConfig: BuildConfig,
   ): Promise<void> {
     const mmdLinks: Array<{ node: Link; index: number; parent: Parent; absolutePath: string }> = [];
 
@@ -209,11 +226,16 @@ export class ProcessorBase {
       ) {
         return;
       }
+      const absolutePath = path.resolve(contentLocation, node.url);
+      if (!this.isInsideRoot(absolutePath, buildConfig.rootFolder)) {
+        this.logger.warn(`Linked mermaid file is outside the allowed root folder: ${absolutePath}`);
+        return;
+      }
       mmdLinks.push({
         node,
         index,
         parent,
-        absolutePath: path.resolve(contentLocation, node.url),
+        absolutePath,
       });
     });
 
@@ -255,6 +277,10 @@ export class ProcessorBase {
         return;
       }
       const absolutePath = path.resolve(contentLocation, node.url);
+      if (!this.isInsideRoot(absolutePath, buildConfig.rootFolder)) {
+        this.logger.warn(`Linked file is outside the allowed root folder: ${absolutePath}`);
+        return;
+      }
       const destPath = this.toDistPath(absolutePath, buildConfig);
       linkedFiles.push({
         node,
@@ -274,6 +300,10 @@ export class ProcessorBase {
         return;
       }
       const absolutePath = path.resolve(contentLocation, node.url);
+      if (!this.isInsideRoot(absolutePath, buildConfig.rootFolder)) {
+        this.logger.warn(`Linked file is outside the allowed root folder: ${absolutePath}`);
+        return;
+      }
       const destPath = this.toDistPath(absolutePath, buildConfig);
       linkedFiles.push({
         node,

@@ -361,6 +361,53 @@ describe('ProcessorBase', () => {
     expect(out).toBe('\n\n');
   });
 
+  it('blocks linked files that resolve outside the root folder', async () => {
+    const config = makeConfig();
+
+    const result = await base.prepareMarkdownContent(
+      '![Outside](../../outside.png)\n\n[Outside](../../outside.txt)',
+      'index.md',
+      '/repo/docs',
+      config,
+    );
+
+    expect(deps.safeFiles.copyFile).not.toHaveBeenCalled();
+    expect(deps.logger.warn).toHaveBeenCalledWith(
+      `Linked file is outside the allowed root folder: ${path.resolve('/repo/docs/../../outside.png')}`,
+    );
+    expect(deps.logger.warn).toHaveBeenCalledWith(
+      `Linked file is outside the allowed root folder: ${path.resolve('/repo/docs/../../outside.txt')}`,
+    );
+    expect(result).toContain('[Outside](../../outside.txt)');
+  });
+
+  it('blocks mermaid links that resolve outside the root folder', async () => {
+    const embedConfig = makeConfig({ embedMermaidDiagrams: true });
+    await base.prepareMarkdownContent(
+      'See [diagram](../../evil.mmd)',
+      'index.md',
+      '/repo/docs',
+      embedConfig,
+    );
+    expect(deps.safeFiles.readFileAsString).not.toHaveBeenCalled();
+    expect(deps.logger.warn).toHaveBeenCalledWith(
+      `Linked mermaid file is outside the allowed root folder: ${path.resolve('/repo/docs/../../evil.mmd')}`,
+    );
+
+    vi.clearAllMocks();
+    const convertConfig = makeConfig({ embedMermaidDiagrams: false });
+    await base.prepareMarkdownContent(
+      'See [diagram](../../evil.mmd)',
+      'index.md',
+      '/repo/docs',
+      convertConfig,
+    );
+    expect(deps.mermaid.diagramFromMermaidString).not.toHaveBeenCalled();
+    expect(deps.logger.warn).toHaveBeenCalledWith(
+      `Linked mermaid file is outside the allowed root folder: ${path.resolve('/repo/docs/../../evil.mmd')}`,
+    );
+  });
+
   it('sets a default image alt when copying an image without alt text', async () => {
     const config = makeConfig();
     const markdownContent = {
