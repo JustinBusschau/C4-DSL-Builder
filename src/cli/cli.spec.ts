@@ -114,7 +114,7 @@ describe('CLI integration tests', () => {
       homepageName: 'mock-homepageName',
       rootFolder: 'mock-rootFolder',
       distFolder: 'mock-distFolder',
-      dslCli: 'structurizr-cli',
+      dslCli: 'structurizr',
       embedMermaidDiagrams: false,
       pdfCss: 'mock-pdfCss',
       workspaceDsl: 'mock-workspaceDsl',

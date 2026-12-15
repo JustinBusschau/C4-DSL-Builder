@@ -14,7 +14,10 @@ export class Structurizr {
     rootFolder: string,
     workspaceDsl: string,
   ): Promise<void> {
-    if (dslCli !== 'structurizr-cli' && dslCli !== 'docker') {
+    if (dslCli === 'structurizr-cli') {
+      dslCli = 'structurizr';
+    }
+    if (dslCli !== 'structurizr' && dslCli !== 'docker') {
       this.logger.error(`Invalid value for dslCli: ${dslCli}`);
       this.logger.log('Invalid dslCli config value. Please check your config and re-try.');
     }
@@ -29,19 +32,27 @@ export class Structurizr {
     }
 
     try {
-      if (dslCli === 'structurizr-cli') {
-        this.logger.log('Using local structurizr-cli...');
+      if (dslCli === 'structurizr') {
+        this.logger.log('Using local structurizr...');
         execSync(
-          `structurizr-cli export -workspace ${workspacePath} --format mermaid --output ${outputPath}`,
+          `structurizr export -workspace ${workspacePath} -format mermaid -output ${outputPath}`,
           { stdio: 'inherit' },
         );
       } else {
-        // already validated this is eiter `structurizr-cli` or `docker` - so this path can only be `docker`
-        this.logger.log('Using Dockerized structurizr-cli...');
-        execSync('docker pull structurizr/cli:latest', { stdio: 'inherit' });
+        // already validated this is either `structurizr` or `docker` - so this path can only be `docker`
+        this.logger.log('Using Dockerized structurizr...');
+        execSync('docker pull structurizr/structurizr:latest', { stdio: 'inherit' });
+
+        // the container runs Linux, so in-container paths need forward slashes
+        const containerWorkspacePath = workspacePath.split(path.sep).join(path.posix.sep);
+        const containerOutputPath = outputPath.split(path.sep).join(path.posix.sep);
+        // the hardened image runs as a nonroot user, so run as the invoking user
+        // to keep the mounted data directory writable and outputs user-owned
+        const userFlag =
+          process.getuid && process.getgid ? ` --user ${process.getuid()}:${process.getgid()}` : '';
 
         execSync(
-          `docker run --rm -v ${process.cwd()}:/root/data -w /root/data structurizr/cli export -workspace ${workspacePath} --format mermaid --output ${outputPath}`,
+          `docker run --rm${userFlag} -v ${process.cwd()}:/usr/local/structurizr structurizr/structurizr export -workspace ${containerWorkspacePath} -format mermaid -output ${containerOutputPath}`,
           { stdio: 'inherit' },
         );
       }

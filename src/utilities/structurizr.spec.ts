@@ -51,19 +51,29 @@ describe('Structurizr (CLI Logger Validated)', () => {
 
   it('logs and exits if workspace DSL file is missing', async () => {
     (safeFiles.pathExists as Mock).mockResolvedValue(false);
-    await structurizr.extractMermaidDiagramsFromDsl('structurizr-cli', rootFolder, workspaceDsl);
+    await structurizr.extractMermaidDiagramsFromDsl('structurizr', rootFolder, workspaceDsl);
     expect(mockLogger.error).toHaveBeenCalledWith(`Workspace file not found: ${workspacePath}`);
     expect(mockLogger.log).toHaveBeenCalledWith(
       'Please make sure the DSL file exists before running this command.',
     );
   });
 
-  it('runs structurizr-cli when configured and DSL file exists', async () => {
+  it('runs local structurizr when configured and DSL file exists', async () => {
+    (safeFiles.pathExists as Mock).mockResolvedValue(true);
+    await structurizr.extractMermaidDiagramsFromDsl('structurizr', rootFolder, workspaceDsl);
+    expect(mockLogger.log).toHaveBeenCalledWith('Using local structurizr...');
+    expect(execSync).toHaveBeenCalledWith(
+      expect.stringContaining(`structurizr export -workspace ${workspacePath}`),
+      { stdio: 'inherit' },
+    );
+  });
+
+  it('maps the legacy structurizr-cli value to the local structurizr binary', async () => {
     (safeFiles.pathExists as Mock).mockResolvedValue(true);
     await structurizr.extractMermaidDiagramsFromDsl('structurizr-cli', rootFolder, workspaceDsl);
-    expect(mockLogger.log).toHaveBeenCalledWith('Using local structurizr-cli...');
+    expect(mockLogger.log).toHaveBeenCalledWith('Using local structurizr...');
     expect(execSync).toHaveBeenCalledWith(
-      expect.stringContaining(`structurizr-cli export -workspace ${workspacePath}`),
+      expect.stringContaining(`structurizr export -workspace ${workspacePath}`),
       { stdio: 'inherit' },
     );
   });
@@ -71,14 +81,61 @@ describe('Structurizr (CLI Logger Validated)', () => {
   it('runs docker-based structurizr when configured and DSL file exists', async () => {
     (safeFiles.pathExists as Mock).mockResolvedValue(true);
     await structurizr.extractMermaidDiagramsFromDsl('docker', rootFolder, workspaceDsl);
-    expect(mockLogger.log).toHaveBeenCalledWith('Using Dockerized structurizr-cli...');
-    expect(execSync).toHaveBeenCalledWith('docker pull structurizr/cli:latest', {
+    expect(mockLogger.log).toHaveBeenCalledWith('Using Dockerized structurizr...');
+    expect(execSync).toHaveBeenCalledWith('docker pull structurizr/structurizr:latest', {
       stdio: 'inherit',
     });
     expect(execSync).toHaveBeenCalledWith(
-      expect.stringContaining(`docker run --rm -v ${process.cwd()}`),
+      expect.stringContaining(
+        `-v ${process.cwd()}:/usr/local/structurizr structurizr/structurizr export -workspace ${workspacePath}`,
+      ),
       { stdio: 'inherit' },
     );
+  });
+
+  it('runs docker as the invoking user on POSIX systems', async () => {
+    (safeFiles.pathExists as Mock).mockResolvedValue(true);
+    await structurizr.extractMermaidDiagramsFromDsl('docker', rootFolder, workspaceDsl);
+    if (process.getuid && process.getgid) {
+      expect(execSync).toHaveBeenCalledWith(
+        expect.stringContaining(`--user ${process.getuid()}:${process.getgid()}`),
+        { stdio: 'inherit' },
+      );
+    } else {
+      expect(execSync).toHaveBeenCalledWith(expect.stringContaining('docker run --rm -v'), {
+        stdio: 'inherit',
+      });
+    }
+  });
+
+  it('omits the --user flag when process.getuid is unavailable', async () => {
+    const originalGetuid = process.getuid;
+    process.getuid = undefined;
+    try {
+      (safeFiles.pathExists as Mock).mockResolvedValue(true);
+      await structurizr.extractMermaidDiagramsFromDsl('docker', rootFolder, workspaceDsl);
+      const dockerRunCall = vi
+        .mocked(execSync)
+        .mock.calls.find(([command]) => String(command).startsWith('docker run'));
+      expect(dockerRunCall?.[0]).not.toContain('--user');
+    } finally {
+      process.getuid = originalGetuid;
+    }
+  });
+
+  it('omits the --user flag when process.getgid is unavailable', async () => {
+    const originalGetgid = process.getgid;
+    process.getgid = undefined;
+    try {
+      (safeFiles.pathExists as Mock).mockResolvedValue(true);
+      await structurizr.extractMermaidDiagramsFromDsl('docker', rootFolder, workspaceDsl);
+      const dockerRunCall = vi
+        .mocked(execSync)
+        .mock.calls.find(([command]) => String(command).startsWith('docker run'));
+      expect(dockerRunCall?.[0]).not.toContain('--user');
+    } finally {
+      process.getgid = originalGetgid;
+    }
   });
 
   it('logs execution errors', async () => {

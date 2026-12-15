@@ -91,16 +91,21 @@ conviguration items.
 
 - **Structurizr CLI**
   
-  **default**: `structurizr-cli`
+  **default**: `structurizr`
 
-  See [the Structurizr CLI documentation](https://docs.structurizr.com/cli/installation) for
-  further detail. You can either install the native CLI for your platform (using something
-  like [homebrew](https://brew.sh/), [scoop](https://scoop.sh/), or similar), or use the docker
-  CLI container if you have docker installed.
+  See [the Structurizr binaries documentation](https://docs.structurizr.com/binaries) for
+  further detail. You can either install the Structurizr tooling for your platform
+  (`brew install structurizr` with [homebrew](https://brew.sh/), or download `structurizr.war`
+  from [download.structurizr.com](https://download.structurizr.com/structurizr.war) and run it
+  with `java -jar structurizr.war`), or use the `structurizr/structurizr` docker image if you
+  have docker installed.
   
-  Use `structurizr-cli` if you have the native CLI installed and can use `structurizr-cli`
-  on your command line, or `docker` if you have docker installed and can run docker commands
-  from your command line.
+  Use `structurizr` if you have the `structurizr` binary on your command line, or `docker`
+  if you have docker installed and can run docker commands from your command line.
+  
+  Note that the previous `structurizr-cli` binary and `structurizr/cli` docker image are
+  end-of-life. Existing configurations that reference `structurizr-cli` are automatically
+  mapped to `structurizr`.
 
 - **DSL Workspace**
   
@@ -260,7 +265,7 @@ Configure your project settings:
 ✔ Root folder: src
 ✔ Destination folder: docs
 ✔ Embed Mermaid diagrams? (Set this to NO / false to replace mermaid diagrams with a link to an image) Yes
-✔ Which Structurizr CLI would you prefer to use: structurizr-cli
+✔ Which Structurizr installation would you prefer to use: structurizr
 ✔ Where should the Structurizr CLI start looking when exporting diagrams: workspace.dsl
 ✔ PDF CSS file path: _resources/pdf.css
 ✔ Port number: 3030
@@ -285,7 +290,7 @@ Project name                             : Example
 Homepage Name                            : Overview
 Root Folder                              : src
 Destination Folder                       : docs
-Structurizr DSL CLI to use               : structurizr-cli
+Structurizr DSL CLI to use               : structurizr
 Where Structurizr starts looking for diagrams to extract : workspace.dsl
 Embed Mermaid diagrams?                  : Yes
 PDF CSS                                  : _resources/pdf.css
@@ -316,7 +321,7 @@ Extract mermaid documents from your Structurizr DSL.
 ```bash
 ⇒  c4dslbuilder dsl           
 Extracting Mermaid diagrams from DSL ...
-Using local structurizr-cli...
+Using local structurizr...
 Exporting workspace from src/_dsl/workspace.dsl
  - exporting with MermaidDiagramExporter
  - writing src/_diagrams/structurizr-Components.mmd

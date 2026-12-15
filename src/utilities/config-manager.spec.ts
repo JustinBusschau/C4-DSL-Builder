@@ -486,7 +486,7 @@ describe('ConfigManager', () => {
     });
   });
 
-  it('defaults dslCli to structurizr-cli when not docker', async () => {
+  it('defaults dslCli to structurizr when not docker', async () => {
     configStoreInstance.get
       .mockReturnValueOnce('DemoProject')
       .mockReturnValueOnce('Home')
@@ -509,8 +509,63 @@ describe('ConfigManager', () => {
 
     const config = await manager.getAllStoredConfig();
 
-    expect(config.dslCli).toBe('structurizr-cli');
+    expect(config.dslCli).toBe('structurizr');
   });
+
+  it('maps a legacy structurizr-cli dslCli value to structurizr', async () => {
+    configStoreInstance.get
+      .mockReturnValueOnce('DemoProject')
+      .mockReturnValueOnce('Home')
+      .mockReturnValueOnce('./src')
+      .mockReturnValueOnce('./dist')
+      .mockReturnValueOnce('structurizr-cli')
+      .mockReturnValueOnce('workspace.dsl')
+      .mockReturnValueOnce(true)
+      .mockReturnValueOnce('_resources/pdf.css')
+      .mockReturnValueOnce(false)
+      .mockReturnValueOnce(8000)
+      .mockReturnValueOnce(false)
+      .mockReturnValueOnce('')
+      .mockReturnValueOnce(false)
+      .mockReturnValueOnce(false)
+      .mockReturnValueOnce('')
+      .mockReturnValueOnce('left')
+      .mockReturnValueOnce(false)
+      .mockReturnValueOnce(false);
+
+    const config = await manager.getAllStoredConfig();
+
+    expect(config.dslCli).toBe('structurizr');
+  });
+
+  it('defaults the dslCli prompt to docker when docker is configured', async () => {
+    configStoreInstance.get.mockImplementation((key: string) => (key === 'dslCli' ? 'docker' : ''));
+    const promptSpy = vi.spyOn(inquirer, 'prompt').mockResolvedValue({} as BuildConfig);
+
+    await manager.setConfig();
+
+    const prompts = promptSpy.mock.calls[0][0] as unknown as Array<{
+      name: string;
+      default?: string;
+    }>;
+    expect(prompts.find((q) => q.name === 'dslCli')?.default).toBe('docker');
+  });
+
+  it('defaults the dslCli prompt to structurizr for legacy structurizr-cli configs', async () => {
+    configStoreInstance.get.mockImplementation((key: string) =>
+      key === 'dslCli' ? 'structurizr-cli' : '',
+    );
+    const promptSpy = vi.spyOn(inquirer, 'prompt').mockResolvedValue({} as BuildConfig);
+
+    await manager.setConfig();
+
+    const prompts = promptSpy.mock.calls[0][0] as unknown as Array<{
+      name: string;
+      default?: string;
+    }>;
+    expect(prompts.find((q) => q.name === 'dslCli')?.default).toBe('structurizr');
+  });
+
   it('should print valid number when a `number` config value is a number', () => {
     configStoreInstance.get
       .mockReturnValueOnce('DemoProject')
