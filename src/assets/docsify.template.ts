@@ -1,18 +1,40 @@
 import { DocsifyOptions } from '../types/docsify-options.js';
 
+function escapeHtml(value: string): string {
+  return value
+    .replaceAll('&', '&amp;')
+    .replaceAll('<', '&lt;')
+    .replaceAll('>', '&gt;')
+    .replaceAll('"', '&quot;')
+    .replaceAll("'", '&#39;');
+}
+
+function safeLogoAlign(value: DocsifyOptions['logoAlign']): 'left' | 'center' | 'right' {
+  if (value === 'center' || value === 'right') {
+    return value;
+  }
+  return 'left';
+}
+
 function buildDocsifyConfig(options: DocsifyOptions): string {
   const plugins: string[] = [];
 
   if (options.logo && options.logoPosition === 'below') {
+    const logoSrc = JSON.stringify(`./${options.logo}`);
+    const logoAlign = JSON.stringify(safeLogoAlign(options.logoAlign));
     plugins.push(`function(hook) {
       hook.doneEach(function() {
         var h1 = document.querySelector('article h1, .markdown-section h1, #main h1');
         if (h1 && !h1.nextElementSibling?.classList?.contains('docsify-logo')) {
           var logoDiv = document.createElement('div');
           logoDiv.className = 'docsify-logo';
-          logoDiv.style.textAlign = '${options.logoAlign || 'left'}';
+          logoDiv.style.textAlign = ${logoAlign};
           logoDiv.style.padding = '10px';
-          logoDiv.innerHTML = '<img src="./${options.logo}" alt="Logo" style="max-width: 200px;" />';
+          var img = document.createElement('img');
+          img.src = ${logoSrc};
+          img.alt = 'Logo';
+          img.style.maxWidth = '200px';
+          logoDiv.appendChild(img);
           h1.parentNode.insertBefore(logoDiv, h1.nextSibling);
         }
       });
@@ -66,6 +88,7 @@ export function docsifyTemplate(options: DocsifyOptions) {
                   <div style="display:flex;align-items:center;justify-content:center;height:100vh;font-family:sans-serif;">
                       <div>
                           <h2>Password Required</h2>
+                          <p style="color:#555;max-width:28rem;">This is a simple client-side deterrent, not secure access control. The content is still included in the generated site.</p>
                           <input type="password" id="pwd" placeholder="Enter password" onkeypress="handleKeyPress(event)">
                           <button onclick="check()">Submit</button>
                           <div id="msg" style="color:red"></div>
@@ -109,8 +132,8 @@ export function docsifyTemplate(options: DocsifyOptions) {
 
   const logoHtml =
     options.logo && options.logoPosition !== 'below'
-      ? `<div style="text-align: ${options.logoAlign || 'left'}; padding: 10px;">
-      <img src="./${options.logo}" alt="Logo" style="max-width: 200px;" />
+      ? `<div style="text-align: ${safeLogoAlign(options.logoAlign)}; padding: 10px;">
+      <img src="./${escapeHtml(options.logo)}" alt="Logo" style="max-width: 200px;" />
     </div>`
       : '';
 
@@ -119,12 +142,12 @@ export function docsifyTemplate(options: DocsifyOptions) {
 
   <head>
       <meta charset="UTF-8">
-      <title>${options.name}</title>
+      <title>${escapeHtml(options.name)}</title>
       <meta http-equiv="X-UA-Compatible" content="IE=edge,chrome=1" />
       <meta name="description" content="Description">
       <meta name="viewport"
       content="width=device-width, user-scalable=no, initial-scale=1.0, maximum-scale=1.0, minimum-scale=1.0">
-      <link rel="stylesheet" href="${options.stylesheet}">
+      <link rel="stylesheet" href="${escapeHtml(options.stylesheet)}">
   </head>
 
   <body>

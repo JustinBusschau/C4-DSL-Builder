@@ -314,7 +314,8 @@ export class ConfigManager {
       {
         type: 'confirm',
         name: 'passwordProtected',
-        message: 'Password protect the documentation site?',
+        message:
+          'Password protect the documentation site? (client-side deterrent only, not secure access control)',
         default: this.getBoolConfigValue('passwordProtected') || false,
       },
       {
