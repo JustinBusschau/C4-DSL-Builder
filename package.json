@@ -53,7 +53,7 @@
     "finalhandler": "^2.1.0",
     "fs-extra": "^11.3.0",
     "inquirer": "^12.6.0",
-    "md-to-pdf": "^5.2.4",
+    "md-to-pdf": "^5.2.5",
     "mdast-util-to-markdown": "^2.1.2",
     "mdast-util-to-string": "^4.0.0",
     "remark-parse": "^11.0.0",
