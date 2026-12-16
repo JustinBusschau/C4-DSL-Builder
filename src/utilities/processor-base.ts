@@ -19,6 +19,25 @@ export enum OutputType {
   site = 'site',
 }
 
+type MermaidSource =
+  { kind: 'file'; absolutePath: string } | { kind: 'inline'; content: string; baseDir: string };
+
+type MermaidFileRef = {
+  node: Link | Code;
+  absolutePath: string;
+  destPath: string;
+  index: number;
+  parent: Parent;
+  source: MermaidSource;
+};
+
+type LinkedFileRef = {
+  node: Link | Image;
+  absolutePath: string;
+  destPath: string;
+  relativePath: string;
+};
+
 export class ProcessorBase {
   constructor(
     protected readonly safeFiles: SafeFiles,
@@ -26,45 +45,69 @@ export class ProcessorBase {
     protected readonly mermaid: MermaidProcessor,
   ) {}
 
+  private isLocalPath(url: string): boolean {
+    return !url.startsWith('http');
+  }
+
+  private isInsideRoot(absolutePath: string, rootFolder: string): boolean {
+    const relative = path.relative(path.resolve(rootFolder), path.resolve(absolutePath));
+    return (
+      relative === '' ||
+      (!relative.startsWith(`..${path.sep}`) && relative !== '..' && !path.isAbsolute(relative))
+    );
+  }
+
+  private toDistPath(absolutePath: string, buildConfig: BuildConfig): string {
+    const relative = path.relative(
+      path.resolve(buildConfig.rootFolder),
+      path.resolve(absolutePath),
+    );
+    return path.resolve(buildConfig.distFolder, relative);
+  }
+
+  private toDistRelative(destPath: string, buildConfig: BuildConfig): string {
+    return path.relative(path.resolve(buildConfig.distFolder), destPath);
+  }
+
+  private outputPageDir(contentLocation: string, buildConfig: BuildConfig): string {
+    if (buildConfig.generateWebsite) {
+      return path.resolve(this.toDistPath(contentLocation, buildConfig));
+    }
+    return path.resolve(buildConfig.distFolder);
+  }
+
   private collectMermaidLinks(
     markdownContent: Root,
     contentLocation: string,
     buildConfig: BuildConfig,
-  ): typeof mmdFiles {
-    const mmdFiles: Array<{
-      node: Link | Code;
-      absolutePath: string;
-      destPath: string;
-      relativePath: string;
-      index: number;
-      parent: Parent;
-      content?: string;
-    }> = [];
+  ): MermaidFileRef[] {
+    const mmdFiles: MermaidFileRef[] = [];
 
     visit(markdownContent, 'link', (node, index, parent) => {
-      const itemPath = node.url;
       if (
-        !itemPath.startsWith('http') &&
-        itemPath.endsWith('.mmd') &&
-        typeof index === 'number' &&
-        parent
+        !this.isLocalPath(node.url) ||
+        !node.url.endsWith('.mmd') ||
+        typeof index !== 'number' ||
+        !parent
       ) {
-        const absolutePath = path.resolve(contentLocation, itemPath);
-        const destPath = absolutePath
-          .replace(buildConfig.rootFolder, buildConfig.distFolder)
-          .replace('.mmd', '.svg');
-        const relativePath = path.relative(path.resolve(buildConfig.distFolder), destPath);
-
-        mmdFiles.push({
-          node,
-          absolutePath,
-          destPath,
-          relativePath,
-          index,
-          parent,
-          content: 'loadFromFile',
-        });
+        return;
       }
+
+      const absolutePath = path.resolve(contentLocation, node.url);
+      if (!this.isInsideRoot(absolutePath, buildConfig.rootFolder)) {
+        this.logger.warn(`Linked mermaid file is outside the allowed root folder: ${absolutePath}`);
+        return;
+      }
+
+      const destPath = this.toDistPath(absolutePath, buildConfig).replace('.mmd', '.svg');
+      mmdFiles.push({
+        node,
+        absolutePath,
+        destPath,
+        index,
+        parent,
+        source: { kind: 'file', absolutePath },
+      });
     });
 
     return mmdFiles;
@@ -74,87 +117,74 @@ export class ProcessorBase {
     markdownContent: Root,
     contentLocation: string,
     buildConfig: BuildConfig,
-  ): typeof mmdFiles {
-    const mmdFiles: Array<{
-      node: Link | Code;
-      absolutePath: string;
-      destPath: string;
-      relativePath: string;
-      index: number;
-      parent: Parent;
-      content?: string;
-    }> = [];
+  ): MermaidFileRef[] {
+    const mmdFiles: MermaidFileRef[] = [];
 
     visit(markdownContent, 'code', (node, index, parent) => {
-      if (node.lang === 'mermaid' && typeof index === 'number' && parent) {
-        const absolutePath = path.resolve(contentLocation);
-        const destPath = path.resolve(
-          absolutePath.replace(buildConfig.rootFolder, buildConfig.distFolder),
-        );
-        const relativePath = path.relative(path.resolve(buildConfig.distFolder), destPath);
-
-        mmdFiles.push({
-          node,
-          absolutePath,
-          destPath,
-          relativePath,
-          index,
-          parent,
-          content: node.value,
-        });
+      if (node.lang !== 'mermaid' || typeof index !== 'number' || !parent) {
+        return;
       }
+
+      const absolutePath = path.resolve(contentLocation);
+      const destPath = path.resolve(this.toDistPath(absolutePath, buildConfig));
+      mmdFiles.push({
+        node,
+        absolutePath,
+        destPath,
+        index,
+        parent,
+        source: { kind: 'inline', content: node.value, baseDir: destPath },
+      });
     });
 
     return mmdFiles;
   }
 
+  private async resolveMermaidSource(
+    source: MermaidSource,
+  ): Promise<{ content: string; destPath?: string } | null> {
+    if (source.kind === 'file') {
+      if (!(await this.safeFiles.pathExists(source.absolutePath))) {
+        this.logger.warn(`Linked mermaid file not found: ${source.absolutePath}`);
+        return null;
+      }
+      const content = (await this.safeFiles.readFileAsString(source.absolutePath)) ?? '';
+      if (!content.trim()) {
+        this.logger.warn(`Mermaid content empty at ${source.absolutePath}`);
+        return null;
+      }
+      return { content };
+    }
+
+    if (!source.content.trim()) {
+      this.logger.warn(`Mermaid content empty at ${source.baseDir}`);
+      return null;
+    }
+    const uniqueName = await this.mermaid.generateUniqueMmdFilename(source.baseDir);
+    return { content: source.content, destPath: path.join(source.baseDir, uniqueName) };
+  }
+
   private async processMermaidFile(
-    file: {
-      node: Link | Code;
-      absolutePath: string;
-      destPath: string;
-      relativePath: string;
-      index: number;
-      parent: Parent;
-      content: string;
-    },
+    file: MermaidFileRef,
     buildConfig: BuildConfig,
     contentLocation: string,
   ): Promise<void> {
     try {
-      let content = file.content;
-      if (content === 'loadFromFile') {
-        if (!(await this.safeFiles.pathExists(file.absolutePath))) {
-          this.logger.warn(`Linked mermaid file not found: ${file.absolutePath}`);
-          return;
-        }
-        content = (await this.safeFiles.readFileAsString(file.absolutePath)) ?? '';
-      } else {
-        const uniqueName = await this.mermaid.generateUniqueMmdFilename(file.destPath);
-        file.destPath = path.join(file.destPath, uniqueName);
-      }
-
-      if (!content.trim()) {
-        this.logger.warn(`Mermaid content empty at ${file.absolutePath}`);
+      const resolved = await this.resolveMermaidSource(file.source);
+      if (!resolved) {
         return;
       }
 
-      await this.mermaid.diagramFromMermaidString(content, file.destPath);
+      const destPath = resolved.destPath ?? file.destPath;
+      await this.mermaid.diagramFromMermaidString(resolved.content, destPath);
 
-      let imgUrl = path.relative(path.resolve(buildConfig.distFolder), file.destPath);
-      if (buildConfig.generateWebsite) {
-        imgUrl = path.relative(
-          path.resolve(contentLocation.replace(buildConfig.rootFolder, buildConfig.distFolder)),
-          file.destPath,
-        );
-      }
-
+      const imgUrl = path.relative(this.outputPageDir(contentLocation, buildConfig), destPath);
       file.parent.children.splice(file.index, 1, {
         type: 'paragraph',
         children: [
           {
             type: 'image',
-            alt: path.basename(file.destPath),
+            alt: path.basename(destPath),
             url: imgUrl,
           },
         ],
@@ -175,19 +205,7 @@ export class ProcessorBase {
     ];
 
     for (const file of mmdFiles) {
-      await this.processMermaidFile(
-        file as {
-          node: Link | Code;
-          absolutePath: string;
-          destPath: string;
-          relativePath: string;
-          index: number;
-          parent: Parent;
-          content: string;
-        },
-        buildConfig,
-        contentLocation,
-      );
+      await this.processMermaidFile(file, buildConfig, contentLocation);
     }
   }
 
@@ -196,37 +214,28 @@ export class ProcessorBase {
     contentLocation: string,
     buildConfig: BuildConfig,
   ): Promise<void> {
-    const mmdLinks: Array<{
-      node: Link;
-      absolutePath: string;
-      destPath: string;
-      relativePath: string;
-      index: number;
-      parent: Parent;
-    }> = [];
+    const mmdLinks: Array<{ node: Link; index: number; parent: Parent; absolutePath: string }> = [];
 
     visit(markdownContent, 'link', (node, index, parent) => {
-      const itemPath = node.url;
       if (
-        node.type === 'link' &&
-        !itemPath.startsWith('http') &&
-        itemPath.endsWith('.mmd') && // INclude mermaid
-        typeof index === 'number' &&
-        parent
+        !this.isLocalPath(node.url) ||
+        !node.url.endsWith('.mmd') ||
+        typeof index !== 'number' ||
+        !parent
       ) {
-        const absolutePath = path.resolve(contentLocation, itemPath);
-        const destPath = absolutePath.replace(buildConfig.rootFolder, buildConfig.distFolder);
-        const relativePath = path.relative(path.resolve(buildConfig.distFolder), destPath);
-
-        mmdLinks.push({
-          node,
-          absolutePath,
-          destPath,
-          relativePath,
-          index,
-          parent,
-        });
+        return;
       }
+      const absolutePath = path.resolve(contentLocation, node.url);
+      if (!this.isInsideRoot(absolutePath, buildConfig.rootFolder)) {
+        this.logger.warn(`Linked mermaid file is outside the allowed root folder: ${absolutePath}`);
+        return;
+      }
+      mmdLinks.push({
+        node,
+        index,
+        parent,
+        absolutePath,
+      });
     });
 
     for (const mmdLink of mmdLinks) {
@@ -255,59 +264,84 @@ export class ProcessorBase {
     }
   }
 
+  private collectLinkedFiles(
+    markdownContent: Root,
+    contentLocation: string,
+    buildConfig: BuildConfig,
+  ): LinkedFileRef[] {
+    const linkedFiles: LinkedFileRef[] = [];
+
+    visit(markdownContent, 'image', (node: Image) => {
+      if (!this.isLocalPath(node.url)) {
+        return;
+      }
+      const absolutePath = path.resolve(contentLocation, node.url);
+      if (!this.isInsideRoot(absolutePath, buildConfig.rootFolder)) {
+        this.logger.warn(`Linked file is outside the allowed root folder: ${absolutePath}`);
+        return;
+      }
+      const destPath = this.toDistPath(absolutePath, buildConfig);
+      linkedFiles.push({
+        node,
+        absolutePath,
+        destPath,
+        relativePath: this.toDistRelative(destPath, buildConfig),
+      });
+    });
+
+    visit(markdownContent, 'link', (node, index, parent) => {
+      if (
+        !this.isLocalPath(node.url) ||
+        node.url.endsWith('.mmd') ||
+        typeof index !== 'number' ||
+        !parent
+      ) {
+        return;
+      }
+      const absolutePath = path.resolve(contentLocation, node.url);
+      if (!this.isInsideRoot(absolutePath, buildConfig.rootFolder)) {
+        this.logger.warn(`Linked file is outside the allowed root folder: ${absolutePath}`);
+        return;
+      }
+      const destPath = this.toDistPath(absolutePath, buildConfig);
+      linkedFiles.push({
+        node,
+        absolutePath,
+        destPath,
+        relativePath: this.toDistRelative(destPath, buildConfig),
+      });
+    });
+
+    return linkedFiles;
+  }
+
+  private rewriteCopiedLink(
+    node: Link | Image,
+    absolutePath: string,
+    destPath: string,
+    pageOutputDir: string,
+  ): void {
+    node.url = path.relative(pageOutputDir, destPath);
+
+    if (node.type === 'image') {
+      node.alt = node.alt ?? path.basename(absolutePath, path.extname(absolutePath));
+      return;
+    }
+
+    if (!node.url.endsWith('.md')) {
+      // non-md links should not be compiled (https://docsify.js.org/#/helpers?id=ignore-to-compile-link)
+      node.url = `${node.url.replaceAll(/\s/g, '%20')} ':ignore'`;
+    }
+  }
+
   async copyLinkedFiles(
     markdownContent: Root,
     contentLocation: string,
     buildConfig: BuildConfig,
   ): Promise<void> {
-    const linkedFiles: Array<{
-      node: Link | Image;
-      absolutePath: string;
-      destPath: string;
-      relativePath: string;
-    }> = [];
+    const linkedFiles = this.collectLinkedFiles(markdownContent, contentLocation, buildConfig);
+    const pageOutputDir = this.outputPageDir(contentLocation, buildConfig);
 
-    // linked images
-    visit(markdownContent, 'image', (node: Image) => {
-      const imagePath = node.url;
-      if (!imagePath.startsWith('http')) {
-        const absolutePath = path.resolve(contentLocation, imagePath);
-        const destPath = absolutePath.replace(buildConfig.rootFolder, buildConfig.distFolder);
-        const relativePath = path.relative(path.resolve(buildConfig.distFolder), destPath);
-
-        linkedFiles.push({
-          node,
-          absolutePath,
-          destPath,
-          relativePath,
-        });
-      }
-    });
-
-    // linked files (non-image files)
-    visit(markdownContent, 'link', (node, index, parent) => {
-      const itemPath = node.url;
-      if (
-        node.type === 'link' &&
-        !itemPath.startsWith('http') &&
-        !itemPath.endsWith('.mmd') && // EXclude mermaid
-        typeof index === 'number' &&
-        parent
-      ) {
-        const absolutePath = path.resolve(contentLocation, itemPath);
-        const destPath = absolutePath.replace(buildConfig.rootFolder, buildConfig.distFolder);
-        const relativePath = path.relative(path.resolve(buildConfig.distFolder), destPath);
-
-        linkedFiles.push({
-          node,
-          absolutePath,
-          destPath,
-          relativePath,
-        });
-      }
-    });
-
-    // copy found files
     for (const linkedItem of linkedFiles) {
       try {
         if (!(await this.safeFiles.pathExists(linkedItem.absolutePath))) {
@@ -315,15 +349,12 @@ export class ProcessorBase {
           continue;
         }
         await this.safeFiles.copyFile(linkedItem.absolutePath, linkedItem.destPath);
-        linkedItem.node.url = linkedItem.relativePath;
-        if (linkedItem.node.type === 'image') {
-          linkedItem.node.alt =
-            linkedItem.node.alt ??
-            path.basename(linkedItem.absolutePath, path.extname(linkedItem.absolutePath));
-        } else if (!linkedItem.node.url.endsWith('.md')) {
-          // non-md links should not be compiled (https://docsify.js.org/#/helpers?id=ignore-to-compile-link)
-          linkedItem.node.url = `${linkedItem.node.url.replaceAll(/\s/g, '%20')} ':ignore'`;
-        }
+        this.rewriteCopiedLink(
+          linkedItem.node,
+          linkedItem.absolutePath,
+          linkedItem.destPath,
+          pageOutputDir,
+        );
         this.logger.info(`Copied file to ${linkedItem.relativePath}`);
       } catch (err) {
         this.logger.error(`Failed to copy linked item ${linkedItem.absolutePath}`, err);
@@ -364,19 +395,17 @@ export class ProcessorBase {
   async processMarkdownDocument(item: TreeItem, buildConfig: BuildConfig): Promise<string> {
     const texts: string[] = [];
 
-    if (Array.isArray(item.mdFiles)) {
-      for (const mdFile of item.mdFiles) {
-        try {
-          const processed = await this.prepareMarkdownContent(
-            mdFile.content,
-            mdFile.name,
-            item.dir,
-            buildConfig,
-          );
-          texts.push(processed);
-        } catch (error) {
-          this.logger.error(`Failed to process markdown file: ${item.dir}/${mdFile.name}`, error);
-        }
+    for (const mdFile of item.mdFiles ?? []) {
+      try {
+        const processed = await this.prepareMarkdownContent(
+          mdFile.content,
+          mdFile.name,
+          item.dir,
+          buildConfig,
+        );
+        texts.push(processed);
+      } catch (error) {
+        this.logger.error(`Failed to process markdown file: ${item.dir}/${mdFile.name}`, error);
       }
     }
 
@@ -418,6 +447,23 @@ export class ProcessorBase {
     return `${docHeader}\n${toc}\n\n---`;
   }
 
+  private async copyLocalWebTheme(buildConfig: BuildConfig): Promise<boolean> {
+    const webTheme = buildConfig.webTheme.trim();
+    if (!webTheme || webTheme.startsWith('http')) {
+      return true;
+    }
+
+    const themePath = path.resolve(buildConfig.rootFolder, webTheme);
+    if (!(await this.safeFiles.pathExists(themePath))) {
+      this.logger.error(`Could not find docsufy theme (CSS) file at ${themePath}`);
+      return false;
+    }
+
+    const destPath = path.resolve(this.toDistPath(themePath, buildConfig));
+    await this.safeFiles.copyFile(themePath, destPath);
+    return true;
+  }
+
   async prepareOutputFolder(
     type: OutputType,
     buildConfig: BuildConfig,
@@ -430,26 +476,13 @@ export class ProcessorBase {
     }
 
     const targetFolder = path.join(targetFolderBase);
-    if (cleanBeforeBuild) {
-      if (!(await this.safeFiles.emptySubFolder(targetFolder))) {
-        this.logger.error(`Failed to empty the target folder: ${targetFolder}`);
-        return false;
-      }
+    if (cleanBeforeBuild && !(await this.safeFiles.emptySubFolder(targetFolder))) {
+      this.logger.error(`Failed to empty the target folder: ${targetFolder}`);
+      return false;
     }
 
-    const webTheme = buildConfig.webTheme.trim();
-    if (webTheme && !webTheme.startsWith('http')) {
-      const themePath = path.resolve(buildConfig.rootFolder, webTheme);
-      const themeExists = await this.safeFiles.pathExists(themePath);
-      if (!themeExists) {
-        this.logger.error(`Could not find docsufy theme (CSS) file at ${themePath}`);
-        return false;
-      }
-
-      const destPath = path.resolve(
-        themePath.replace(buildConfig.rootFolder, buildConfig.distFolder),
-      );
-      await this.safeFiles.copyFile(themePath, destPath);
+    if (!(await this.copyLocalWebTheme(buildConfig))) {
+      return false;
     }
 
     this.logger.log(

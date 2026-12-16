@@ -3,7 +3,7 @@ import { CliLogger } from './cli-logger.js';
 
 vi.mock('configstore', () => {
   return {
-    default: vi.fn(() => {
+    default: vi.fn(function () {
       throw new Error('Configstore constructor failure');
     }),
   };
@@ -24,7 +24,9 @@ const mockLogger = {
 };
 
 vi.mock('../utilities/cli-logger.js', () => ({
-  CliLogger: vi.fn(() => mockLogger),
+  CliLogger: vi.fn(function () {
+    return mockLogger;
+  }),
 }));
 
 import { ConfigManager } from './config-manager.js';

@@ -142,4 +142,46 @@ describe('docsifyTemplate', () => {
     expect(html).toContain('hook.doneEach');
     expect(html).toContain('AUTH_HASH');
   });
+
+  it('escapes HTML-sensitive characters in the title and stylesheet', () => {
+    const html = docsifyTemplate({
+      ...baseOptions,
+      name: 'Project <script>alert(1)</script>',
+      stylesheet: 'https://example.com/theme.css?a=1&b=2" onload="evil()"',
+    });
+
+    expect(html).toContain('<title>Project &lt;script&gt;alert(1)&lt;/script&gt;</title>');
+    expect(html).not.toContain('<title>Project <script>alert(1)</script></title>');
+    expect(html).toContain(
+      'href="https://example.com/theme.css?a=1&amp;b=2&quot; onload=&quot;evil()&quot;"',
+    );
+    expect(html).not.toContain('onload="evil()"');
+  });
+
+  it('escapes logo paths in static HTML and plugin JavaScript', () => {
+    const html = docsifyTemplate({
+      ...baseOptions,
+      logo: 'logo.png" onerror="alert(1)',
+      logoPosition: 'above',
+    });
+
+    expect(html).toContain('src="./logo.png&quot; onerror=&quot;alert(1)"');
+    expect(html).not.toContain('src="./logo.png" onerror="alert(1)"');
+
+    const below = docsifyTemplate({
+      ...baseOptions,
+      logo: "logo.png' onerror='alert(1)",
+      logoPosition: 'below',
+    });
+
+    expect(below).toContain(JSON.stringify("./logo.png' onerror='alert(1)"));
+    expect(below).not.toContain("'<img src=\"./logo.png' onerror='alert(1)\"'");
+  });
+
+  it('labels password protection as a deterrent, not secure access control', () => {
+    const html = docsifyTemplate({ ...baseOptions, authHash: 'deadbeef1234' });
+
+    expect(html).toMatch(/deterrent/i);
+    expect(html).toMatch(/not (a )?secure|not access control/i);
+  });
 });

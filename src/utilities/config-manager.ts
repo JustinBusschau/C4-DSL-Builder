@@ -71,7 +71,7 @@ export class ConfigManager {
   private isValidProjectName(input: string): string | boolean {
     return (
       /^[\w\s-]{2,}$/.test(input.trim()) ||
-      'Project name must be at least 2 characters and only contain letters, numbers, spaces, hyphens, or underscores.'
+      'Name must be at least 2 characters and contain only letters, numbers, spaces, hyphens, or underscores'
     );
   }
 
@@ -128,7 +128,7 @@ export class ConfigManager {
     return num;
   }
 
-  setConfigValue(key: string, value: string | boolean): void {
+  setConfigValue(key: string, value: string | boolean | number): void {
     const config = this.openConfigStore();
     if (!config) {
       this.logger.error('Failed to open config store.');
@@ -257,10 +257,13 @@ export class ConfigManager {
         name: 'embedMermaidDiagrams',
         message:
           'Embed Mermaid diagrams? (Set this to NO / false to replace mermaid diagrams with a link to an image)',
-        default: this.getBoolConfigValue('embedMermaidDiagrams') || true,
+        default:
+          this.getStoredValue('embedMermaidDiagrams') === undefined
+            ? true
+            : this.getBoolConfigValue('embedMermaidDiagrams'),
       },
       {
-        type: 'list',
+        type: 'select',
         name: 'dslCli',
         message: 'Which Structurizr installation would you prefer to use:',
         choices: ['structurizr', 'docker'],
@@ -303,7 +306,10 @@ export class ConfigManager {
         type: 'confirm',
         name: 'webSearch',
         message: 'Enable website search?',
-        default: this.getBoolConfigValue('webSearch') || true,
+        default:
+          this.getStoredValue('webSearch') === undefined
+            ? true
+            : this.getBoolConfigValue('webSearch'),
       },
       {
         type: 'input',
@@ -314,8 +320,12 @@ export class ConfigManager {
       {
         type: 'confirm',
         name: 'passwordProtected',
-        message: 'Password protect the documentation site?',
-        default: this.getBoolConfigValue('passwordProtected') || false,
+        message:
+          'Password protect the documentation site? (client-side deterrent only, not secure access control)',
+        default:
+          this.getStoredValue('passwordProtected') === undefined
+            ? false
+            : this.getBoolConfigValue('passwordProtected'),
       },
       {
         type: 'password',
@@ -331,7 +341,7 @@ export class ConfigManager {
         default: this.getStrConfigValue('logo') || '',
       },
       {
-        type: 'list',
+        type: 'select',
         name: 'logoAlign',
         message: 'Logo alignment:',
         choices: ['left', 'center', 'right'],
@@ -339,7 +349,7 @@ export class ConfigManager {
         when: (answers) => !!answers.logo,
       },
       {
-        type: 'list',
+        type: 'select',
         name: 'logoPosition',
         message: 'Logo position:',
         choices: ['above', 'below'],
@@ -357,8 +367,11 @@ export class ConfigManager {
     }
 
     Object.entries(answers).forEach(([key, value]) => {
-      if (key !== 'password') {
-        this.setConfigValue(key, String(value));
+      if (key === 'password' || value === undefined) {
+        return;
+      }
+      if (typeof value === 'boolean' || typeof value === 'number' || typeof value === 'string') {
+        this.setConfigValue(key, value);
       }
     });
 
@@ -383,8 +396,14 @@ export class ConfigManager {
       passwordProtected: this.getBoolConfigValue('passwordProtected'),
       passwordHash: this.getStrConfigValue('passwordHash'),
       logo: this.getStrConfigValue('logo'),
-      logoAlign: this.getStrConfigValue('logoAlign') as 'left' | 'center' | 'right',
-      logoPosition: this.getStrConfigValue('logoPosition') as 'above' | 'below',
+      logoAlign: ((): 'left' | 'center' | 'right' => {
+        const value = this.getStrConfigValue('logoAlign');
+        return value === 'center' || value === 'right' ? value : 'left';
+      })(),
+      logoPosition: ((): 'above' | 'below' => {
+        const value = this.getStrConfigValue('logoPosition');
+        return value === 'below' ? 'below' : 'above';
+      })(),
       serve: this.getBoolConfigValue('serve'),
       generateWebsite: this.getBoolConfigValue('generateWebsite'),
     };

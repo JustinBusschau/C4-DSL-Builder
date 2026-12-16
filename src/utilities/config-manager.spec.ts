@@ -12,7 +12,9 @@ const configStoreInstance = {
 
 vi.mock('configstore', () => {
   return {
-    default: vi.fn(() => configStoreInstance),
+    default: vi.fn(function () {
+      return configStoreInstance;
+    }),
   };
 });
 
@@ -31,7 +33,9 @@ const mockLogger = {
 };
 
 vi.mock('../utilities/cli-logger.js', () => ({
-  CliLogger: vi.fn(() => mockLogger),
+  CliLogger: vi.fn(function () {
+    return mockLogger;
+  }),
 }));
 
 import { ConfigManager } from './config-manager.js';
@@ -79,7 +83,7 @@ describe('ConfigManager', () => {
 
     for (const [key, value] of Object.entries(answers)) {
       if (key !== 'password') {
-        expect(configStoreInstance.set).toHaveBeenCalledWith(key, String(value));
+        expect(configStoreInstance.set).toHaveBeenCalledWith(key, value);
       }
     }
 
@@ -105,7 +109,7 @@ describe('ConfigManager', () => {
       'passwordHash',
       expect.stringMatching(/^[a-f0-9]{64}$/),
     );
-    expect(configStoreInstance.set).toHaveBeenCalledWith('passwordProtected', 'true');
+    expect(configStoreInstance.set).toHaveBeenCalledWith('passwordProtected', true);
     expect(configStoreInstance.set).not.toHaveBeenCalledWith('password', expect.anything());
   });
 
@@ -119,7 +123,46 @@ describe('ConfigManager', () => {
     await manager.setConfig();
 
     expect(configStoreInstance.delete).toHaveBeenCalledWith('passwordHash');
-    expect(configStoreInstance.set).toHaveBeenCalledWith('passwordProtected', 'false');
+    expect(configStoreInstance.set).toHaveBeenCalledWith('passwordProtected', false);
+  });
+
+  it('neither stores nor clears a password hash when protected but no password given', async () => {
+    const protectedAnswers = {
+      ...answers,
+      passwordProtected: true,
+      password: undefined,
+    };
+    (inquirer.prompt as unknown as Mock).mockResolvedValue(protectedAnswers);
+
+    await manager.setConfig();
+
+    expect(configStoreInstance.set).not.toHaveBeenCalledWith(
+      'passwordHash',
+      expect.stringMatching(/^[a-f0-9]{64}$/),
+    );
+    expect(configStoreInstance.delete).not.toHaveBeenCalledWith('passwordHash');
+  });
+
+  it('does not store answers whose value is undefined', async () => {
+    (inquirer.prompt as unknown as Mock).mockResolvedValue({
+      ...answers,
+      webTheme: undefined,
+    });
+
+    await manager.setConfig();
+
+    expect(configStoreInstance.set).not.toHaveBeenCalledWith('webTheme', expect.anything());
+  });
+
+  it('does not store non-primitive answer values', async () => {
+    (inquirer.prompt as unknown as Mock).mockResolvedValue({
+      ...answers,
+      extraOption: { nested: true },
+    });
+
+    await manager.setConfig();
+
+    expect(configStoreInstance.set).not.toHaveBeenCalledWith('extraOption', expect.anything());
   });
 
   it('should correctly validate project name', async () => {
@@ -142,16 +185,16 @@ describe('ConfigManager', () => {
     if (validate) {
       expect(validate('Valid Name')).toBe(true);
       expect(validate('A')).toBe(
-        'Project name must be at least 2 characters and only contain letters, numbers, spaces, hyphens, or underscores.',
+        'Name must be at least 2 characters and contain only letters, numbers, spaces, hyphens, or underscores',
       );
       expect(validate('Invalid@Name')).toBe(
-        'Project name must be at least 2 characters and only contain letters, numbers, spaces, hyphens, or underscores.',
+        'Name must be at least 2 characters and contain only letters, numbers, spaces, hyphens, or underscores',
       );
       expect(validate('folder/sub')).toBe(
-        'Project name must be at least 2 characters and only contain letters, numbers, spaces, hyphens, or underscores.',
+        'Name must be at least 2 characters and contain only letters, numbers, spaces, hyphens, or underscores',
       );
       expect(validate('directory\\folder')).toBe(
-        'Project name must be at least 2 characters and only contain letters, numbers, spaces, hyphens, or underscores.',
+        'Name must be at least 2 characters and contain only letters, numbers, spaces, hyphens, or underscores',
       );
       expect(validate('Valid_Name-2')).toBe(true);
     }
@@ -296,7 +339,7 @@ describe('ConfigManager', () => {
     expect(manager.getNumConfigValue('myKey')).toBe(12345);
   });
 
-  it('logs and returns empty string for non-string config value', () => {
+  it('logs and returns 0 for non-number config value', () => {
     configStoreInstance.get.mockReturnValue('someValue');
     const result = manager.getNumConfigValue('someKey');
     expect(result).toBe(0);
@@ -308,9 +351,37 @@ describe('ConfigManager', () => {
     expect(configStoreInstance.set).toHaveBeenCalledWith('someKey', 'someValue');
   });
 
+  it('handles setConfigValue when config store cannot be opened', async () => {
+    const Configstore = (await import('configstore')).default as unknown as Mock;
+    Configstore.mockImplementationOnce(function () {
+      throw new Error('boom');
+    });
+    manager.setConfigValue('someKey', 'someValue');
+    expect(mockLogger.error).toHaveBeenCalledWith('Failed to open config store.');
+  });
+
+  it('handles getStoredValue when config store cannot be opened', async () => {
+    const Configstore = (await import('configstore')).default as unknown as Mock;
+    Configstore.mockImplementationOnce(function () {
+      throw new Error('boom');
+    });
+    const result = manager.getStrConfigValue('someKey');
+    expect(result).toBe('');
+    expect(mockLogger.error).toHaveBeenCalledWith('Failed to open config store.');
+  });
+
   it('calls deleteConfig correctly', () => {
     manager.deleteConfig('someKey');
     expect(configStoreInstance.delete).toHaveBeenCalledWith('someKey');
+  });
+
+  it('handles deleteConfig when config store cannot be opened', async () => {
+    const Configstore = (await import('configstore')).default as unknown as Mock;
+    Configstore.mockImplementationOnce(function () {
+      throw new Error('boom');
+    });
+    manager.deleteConfig('someKey');
+    expect(mockLogger.error).toHaveBeenCalledWith('Failed to open config store.');
   });
 
   it('resets config and logs confirmation', () => {
@@ -322,6 +393,15 @@ describe('ConfigManager', () => {
     expect(logSpy.log).toHaveBeenCalledWith(
       expect.stringContaining('Configuration has been reset for project DemoProject'),
     );
+  });
+
+  it('handles resetConfig when config store cannot be opened', async () => {
+    const Configstore = (await import('configstore')).default as unknown as Mock;
+    Configstore.mockImplementationOnce(function () {
+      throw new Error('boom');
+    });
+    manager.resetConfig();
+    expect(mockLogger.error).toHaveBeenCalledWith('Failed to open config store.');
   });
 
   it('prints all config values in listConfig()', () => {
@@ -538,6 +618,28 @@ describe('ConfigManager', () => {
     expect(config.dslCli).toBe('structurizr');
   });
 
+  it('normalizes logo alignment and position values when reading stored config', async () => {
+    configStoreInstance.get.mockImplementation((key: string) => {
+      if (key === 'logoAlign') return 'center';
+      if (key === 'logoPosition') return 'below';
+      return undefined;
+    });
+
+    let config = await manager.getAllStoredConfig();
+    expect(config.logoAlign).toBe('center');
+    expect(config.logoPosition).toBe('below');
+
+    configStoreInstance.get.mockImplementation((key: string) => {
+      if (key === 'logoAlign') return 'right';
+      if (key === 'logoPosition') return 'above';
+      return undefined;
+    });
+
+    config = await manager.getAllStoredConfig();
+    expect(config.logoAlign).toBe('right');
+    expect(config.logoPosition).toBe('above');
+  });
+
   it('defaults the dslCli prompt to docker when docker is configured', async () => {
     configStoreInstance.get.mockImplementation((key: string) => (key === 'dslCli' ? 'docker' : ''));
     const promptSpy = vi.spyOn(inquirer, 'prompt').mockResolvedValue({} as BuildConfig);
@@ -682,6 +784,35 @@ describe('ConfigManager', () => {
     expect(logSpy.log).toHaveBeenCalledWith(
       expect.stringContaining('Embed Mermaid diagrams?'.padEnd(40) + ' : No'),
     );
+  });
+
+  it('preserves false boolean defaults when reconfiguring an existing project', async () => {
+    configStoreInstance.get.mockImplementation((key: string) => {
+      if (key === 'embedMermaidDiagrams') return false;
+      if (key === 'webSearch') return false;
+      if (key === 'passwordProtected') return false;
+      if (key === 'projectName') return 'My Project';
+      return undefined;
+    });
+    const promptSpy = vi.spyOn(inquirer, 'prompt').mockResolvedValue({
+      ...answers,
+      embedMermaidDiagrams: false,
+      webSearch: false,
+      passwordProtected: false,
+    });
+
+    await manager.setConfig();
+
+    const prompts = promptSpy.mock.calls[0][0] as unknown as Array<{
+      name: string;
+      default?: unknown;
+    }>;
+
+    expect(prompts.find((question) => question.name === 'embedMermaidDiagrams')?.default).toBe(
+      false,
+    );
+    expect(prompts.find((question) => question.name === 'webSearch')?.default).toBe(false);
+    expect(prompts.find((question) => question.name === 'passwordProtected')?.default).toBe(false);
   });
 
   it('does not ask about project templates when reconfiguring an existing project', async () => {

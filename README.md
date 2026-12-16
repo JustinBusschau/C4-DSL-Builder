@@ -179,7 +179,7 @@ See below for more information on the various configuration items.
   
   **default**: `false`
 
-  When enabled, the generated docsify site will require a password before any content is shown.
+  When enabled, the generated docsify site shows a password prompt before the page loads. This is a simple client-side deterrent only, not secure access control. The documentation content and the password hash are still included in the generated site, so anyone with the files can bypass or inspect it. Use proper server-side authentication or an access-controlled host if you need real protection.
 
 - **Docsify template**
   
@@ -505,6 +505,9 @@ You can set it to any of the following (from most to least verbose):
 ---
 
 # Changelog
+
+- **v0.3.1**
+  - Dependency updates
 
 - **v0.3.0**
   - Switch to `structurizr/structurizr` docker image and new `.war`-file based CLI

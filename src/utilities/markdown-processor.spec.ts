@@ -14,17 +14,23 @@ const mockLogger = {
 };
 
 vi.mock('./mermaid-processor.js', () => ({
-  MermaidProcessor: vi.fn(() => mockMermaidProcessor),
+  MermaidProcessor: vi.fn(function () {
+    return mockMermaidProcessor;
+  }),
 }));
 
 vi.mock('./cli-logger.js', () => ({
-  CliLogger: vi.fn(() => mockLogger),
+  CliLogger: vi.fn(function () {
+    return mockLogger;
+  }),
 }));
 
 vi.mock('./paths.js', () => ({
-  Paths: vi.fn().mockImplementation(() => ({
-    getPathFromMeta: vi.fn().mockReturnValue('/some/base/path/src/utils/paths.js'),
-  })),
+  Paths: vi.fn().mockImplementation(function () {
+    return {
+      getPathFromMeta: vi.fn().mockReturnValue('/some/base/path/src/utils/paths.js'),
+    };
+  }),
 }));
 
 import type { Root, Image, Link, Code } from 'mdast';
@@ -377,11 +383,12 @@ describe('MarkdownProcessor', () => {
       );
     });
 
-    it('logs error if markdown write fails', async () => {
+    it('throws if markdown write fails', async () => {
       const err = new Error('Write failed');
       vi.spyOn(safeFiles, 'writeFile').mockRejectedValue(err);
-      await processor.generateMarkdownFromTree([], buildConfig);
-      expect(logSpy.error).toHaveBeenCalledWith('Failed to write Project.md', err);
+      await expect(processor.generateMarkdownFromTree([], buildConfig)).rejects.toThrow(
+        'Write failed',
+      );
     });
   });
 

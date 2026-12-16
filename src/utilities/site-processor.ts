@@ -1,4 +1,5 @@
 import path from 'node:path';
+import { createHash } from 'node:crypto';
 import chalk from 'chalk';
 import { OutputType, ProcessorBase } from './processor-base.js';
 import { SafeFiles } from './safe-files.js';
@@ -284,6 +285,27 @@ export class SiteProcessor extends ProcessorBase {
 
   async clearCache(): Promise<void> {
     await this.cache.clearCache();
+    await this.cache.persist();
+  }
+
+  private getCacheFingerprint(buildConfig: BuildConfig): string {
+    const relevant = {
+      projectName: buildConfig.projectName,
+      homepageName: buildConfig.homepageName,
+      rootFolder: buildConfig.rootFolder,
+      distFolder: buildConfig.distFolder,
+      embedMermaidDiagrams: buildConfig.embedMermaidDiagrams,
+      repoName: buildConfig.repoName,
+      webTheme: buildConfig.webTheme,
+      webSearch: buildConfig.webSearch,
+      docsifyTemplate: buildConfig.docsifyTemplate,
+      passwordProtected: buildConfig.passwordProtected,
+      passwordHash: buildConfig.passwordHash,
+      logo: buildConfig.logo,
+      logoAlign: buildConfig.logoAlign,
+      logoPosition: buildConfig.logoPosition,
+    };
+    return createHash('sha256').update(JSON.stringify(relevant), 'utf8').digest('hex');
   }
 
   async prepareSite(buildConfig: BuildConfig, cleanBeforeBuild: boolean = true): Promise<void> {
@@ -292,15 +314,20 @@ export class SiteProcessor extends ProcessorBase {
       return;
     }
 
+    const fingerprint = this.getCacheFingerprint(buildConfig);
     if (cleanBeforeBuild) {
       await this.cache.clearCache();
+      this.cache.setFingerprint(fingerprint);
+      await this.cache.persist();
     }
 
-    await this.cache.loadCache();
+    await this.cache.loadCache(fingerprint);
+    this.cache.setFingerprint(fingerprint);
 
     const tree = await this.generateSourceTree(buildConfig);
     await this.generateSiteFromTree(tree, buildConfig);
 
+    await this.cache.persist();
     this.logger.log(chalk.green(`\nSITE documentation generated successfully!`));
   }
 }

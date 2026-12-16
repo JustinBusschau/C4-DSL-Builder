@@ -11,7 +11,9 @@ const mockLogger = {
 };
 
 vi.mock('./cli-logger.js', () => ({
-  CliLogger: vi.fn(() => mockLogger),
+  CliLogger: vi.fn(function () {
+    return mockLogger;
+  }),
 }));
 
 describe('Paths (CLI Logger Validated)', () => {

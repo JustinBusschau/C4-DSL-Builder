@@ -9,7 +9,9 @@ const mockLogger = {
 };
 
 vi.mock('./cli-logger.js', () => ({
-  CliLogger: vi.fn(() => mockLogger),
+  CliLogger: vi.fn(function () {
+    return mockLogger;
+  }),
 }));
 
 vi.mock('md-to-pdf', () => {
@@ -74,6 +76,14 @@ describe('PdfProcessor', () => {
   });
 
   describe('generateMarkdownFromTree', () => {
+    it('does not mutate the caller build config', async () => {
+      const config = { ...buildConfig, embedMermaidDiagrams: true };
+
+      await processor.generatePdfFromTree([], config);
+
+      expect(config.embedMermaidDiagrams).toBe(true);
+    });
+
     it('generates README.md with headers and table of contents', async () => {
       const tree: TreeItem[] = [
         {
@@ -97,10 +107,10 @@ describe('PdfProcessor', () => {
       );
     });
 
-    it('logs error if markdown write fails', async () => {
+    it('throws if temporary markdown write fails', async () => {
       const err = new Error('Write failed');
       vi.spyOn(safeFiles, 'writeFile').mockRejectedValue(err);
-      await processor.generatePdfFromTree([], buildConfig);
+      await expect(processor.generatePdfFromTree([], buildConfig)).rejects.toThrow('Write failed');
       expect(logSpy.error).toHaveBeenCalledWith(
         'Failed to write temporary file Project_TEMP.md',
         err,
@@ -129,7 +139,7 @@ describe('PdfProcessor', () => {
       expect(logSpy.info).toHaveBeenCalledWith(expect.stringContaining('Wrote Project.pdf'));
     });
 
-    it('logs an error if mdToPdf fails during PDF generation', async () => {
+    it('logs and throws if mdToPdf fails during PDF generation', async () => {
       const mdToPdfError = new Error('Failed to generate PDF');
       mockedMdToPdf.mockRejectedValueOnce(mdToPdfError);
 
@@ -147,7 +157,9 @@ describe('PdfProcessor', () => {
 
       const consoleErrorSpy = vi.spyOn(console, 'error').mockImplementation(() => {});
 
-      await processor.generatePdfFromTree(tree, buildConfig);
+      await expect(processor.generatePdfFromTree(tree, buildConfig)).rejects.toThrow(
+        'Failed to generate PDF',
+      );
 
       expect(logSpy.error).toHaveBeenCalledWith(
         expect.stringContaining('Error creating PDF output file'),

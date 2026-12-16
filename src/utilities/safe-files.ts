@@ -27,6 +27,7 @@ export class SafeFiles {
       await fsExtra.mkdirp(dir);
     } catch (error) {
       this.logger.error(`Error creating directory ${dir}`, error);
+      throw error;
     }
   }
 
@@ -44,7 +45,7 @@ export class SafeFiles {
       return true;
     } catch (error) {
       this.logger.error(`Error emptying directory: ${dir}`, error);
-      return false;
+      throw error;
     }
   }
 
@@ -57,14 +58,16 @@ export class SafeFiles {
       }
     } catch (error) {
       this.logger.error(`Error copying file from ${src} to ${dest}`, error);
+      throw error;
     }
   }
 
-  async removeFile(path: string): Promise<void> {
+  async removeFile(filePath: string): Promise<void> {
     try {
-      await fs.unlink(path);
+      await fs.unlink(filePath);
     } catch (error) {
-      this.logger.error(`Error removing file ${path}`, error);
+      this.logger.error(`Error removing file ${filePath}`, error);
+      throw error;
     }
   }
 
@@ -73,14 +76,16 @@ export class SafeFiles {
       await fsExtra.remove(dir);
     } catch (error) {
       this.logger.error(`Error removing directory ${dir}`, error);
+      throw error;
     }
   }
 
-  async accessFile(path: string): Promise<void> {
+  async accessFile(filePath: string): Promise<void> {
     try {
-      await fs.access(path);
+      await fs.access(filePath);
     } catch (error) {
-      this.logger.error(`Error accessing file ${path}`, error);
+      this.logger.error(`Error accessing file ${filePath}`, error);
+      throw error;
     }
   }
 
@@ -109,6 +114,7 @@ export class SafeFiles {
       await fs.writeFile(filePath, data);
     } catch (error) {
       this.logger.error(`Error writing file: ${filePath}`, error);
+      throw error;
     }
   }
 
@@ -126,6 +132,7 @@ export class SafeFiles {
       await fsExtra.ensureDir(dir);
     } catch (error) {
       this.logger.error(`Error ensuring directory: ${dir}`, error);
+      throw error;
     }
   }
 

@@ -31,7 +31,7 @@ export class MermaidProcessor {
     const packageRoot = path.resolve(this.paths.getPathFromMeta(import.meta.url), '../..');
     const mmdcPath = path.join(packageRoot, 'node_modules/.bin/mmdc');
     const execFileAsync = promisify(execFile);
-    let tempFile: string;
+    let tempFile: string | undefined;
 
     try {
       const outputDir = path.dirname(outputPath);
@@ -46,16 +46,16 @@ export class MermaidProcessor {
     } catch (error) {
       this.logger.error(chalk.red('Error generating Mermaid diagram:'), error);
       return false;
+    } finally {
+      if (tempFile) {
+        try {
+          await this.safeFiles.removeFile(tempFile);
+        } catch (error) {
+          this.logger.error(`Failed to delete temporary file ${tempFile}`, error);
+        }
+      }
     }
 
-    // cleanup
-    try {
-      await this.safeFiles.removeFile(tempFile);
-    } catch (error) {
-      this.logger.error(`Failed to delete temporary file ${tempFile}`, error);
-    }
-
-    // validate
     try {
       await this.safeFiles.accessFile(outputPath);
       this.logger.log(chalk.green(`Successfully generated diagram: ${outputPath}`));

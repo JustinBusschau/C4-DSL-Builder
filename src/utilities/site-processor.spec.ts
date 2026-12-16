@@ -9,14 +9,18 @@ const mockLogger = {
 };
 
 vi.mock('./cli-logger.js', () => ({
-  CliLogger: vi.fn(() => mockLogger),
+  CliLogger: vi.fn(function () {
+    return mockLogger;
+  }),
 }));
 
 vi.mock('./mermaid-processor.js', () => ({
-  MermaidProcessor: vi.fn(() => ({
-    diagramFromMermaidString: vi.fn().mockResolvedValue(undefined),
-    generateUniqueMmdFilename: vi.fn().mockResolvedValue('test.svg'),
-  })),
+  MermaidProcessor: vi.fn(function () {
+    return {
+      diagramFromMermaidString: vi.fn().mockResolvedValue(undefined),
+      generateUniqueMmdFilename: vi.fn().mockResolvedValue('test.svg'),
+    };
+  }),
 }));
 
 import fs from 'node:fs/promises';
@@ -351,6 +355,83 @@ describe('SiteProcessor', () => {
     expect(markProcessedSpy).toHaveBeenCalledWith(path.join(treeItem.dir, mmdFile.name));
   });
 
+  it('skips processing if only .md files are present and unchanged', async () => {
+    const mdFile = {
+      name: 'page.md',
+      content: '# Page',
+    };
+
+    const treeItem = {
+      dir: 'root/docs',
+      name: 'Docs',
+      level: 0,
+      mdFiles: [mdFile],
+      mmdFiles: [],
+    };
+
+    (safeFiles.generateTree as unknown as Mock).mockResolvedValue([treeItem]);
+
+    const hasChangedSpy = vi.spyOn(processor['cache'], 'hasChanged').mockResolvedValue(false);
+
+    await processor.prepareSite(buildConfig);
+
+    expect(hasChangedSpy).toHaveBeenCalledWith(path.join(treeItem.dir, mdFile.name));
+    expect(logSpy.info).toHaveBeenCalledWith(
+      expect.stringContaining('Skipping unchanged item: Docs'),
+    );
+  });
+
+  it('marks .md files as processed if changed', async () => {
+    const mdFile = {
+      name: 'page.md',
+      content: '# Page',
+    };
+
+    const treeItem = {
+      dir: 'root/docs',
+      name: 'Docs',
+      level: 0,
+      mdFiles: [mdFile],
+      mmdFiles: [],
+    };
+
+    (safeFiles.generateTree as unknown as Mock).mockResolvedValue([treeItem]);
+    (safeFiles.copyFile as unknown as Mock).mockResolvedValue(undefined);
+    (safeFiles.ensureDir as unknown as Mock).mockResolvedValue(undefined);
+    (safeFiles.writeFile as unknown as Mock).mockResolvedValue(undefined);
+
+    const hasChangedSpy = vi.spyOn(processor['cache'], 'hasChanged').mockResolvedValue(true);
+    const markProcessedSpy = vi.spyOn(processor['cache'], 'markProcessed').mockResolvedValue();
+
+    await processor.prepareSite(buildConfig);
+
+    expect(hasChangedSpy).toHaveBeenCalledWith(path.join(treeItem.dir, mdFile.name));
+    expect(markProcessedSpy).toHaveBeenCalledWith(path.join(treeItem.dir, mdFile.name));
+  });
+
+  it('marks an item as processed when it has no mdFiles array', async () => {
+    const mmdFile = {
+      name: 'diagram.mmd',
+      content: 'graph TD; A-->B',
+    };
+
+    const treeItem = {
+      dir: 'root/diagrams',
+      name: 'Diagrams',
+      level: 0,
+      mmdFiles: [mmdFile],
+    };
+
+    (safeFiles.generateTree as unknown as Mock).mockResolvedValue([treeItem]);
+
+    vi.spyOn(processor['cache'], 'hasChanged').mockResolvedValue(true);
+    const markProcessedSpy = vi.spyOn(processor['cache'], 'markProcessed').mockResolvedValue();
+
+    await processor.prepareSite(buildConfig);
+
+    expect(markProcessedSpy).toHaveBeenCalledWith(path.join(treeItem.dir, mmdFile.name));
+  });
+
   it('copies the webTheme, if a local file, to the dist folder', async () => {
     await processor.prepareSite({ ...buildConfig, webTheme: 'theme.css' });
     expect(safeFiles.copyFile).toHaveBeenCalled();
@@ -471,6 +552,23 @@ describe('SiteProcessor', () => {
       call[0].endsWith('_sidebar.md'),
     );
     expect(sidebarWrite?.[1]).not.toContain('OpenAPI');
+  });
+
+  it('skips spec files whose content cannot be read', async () => {
+    (safeFiles.generateTree as unknown as Mock).mockResolvedValue([]);
+    (safeFiles.readDir as unknown as Mock).mockResolvedValue(['api.yml']);
+    (safeFiles.readFileAsString as unknown as Mock).mockResolvedValue(null);
+
+    await processor.prepareSite(buildConfig, false);
+
+    expect(safeFiles.copyFile).not.toHaveBeenCalledWith(
+      path.join(buildConfig.rootFolder, 'api.yml'),
+      expect.anything(),
+    );
+    expect(safeFiles.writeFile).not.toHaveBeenCalledWith(
+      path.join(buildConfig.distFolder, 'openapi.html'),
+      expect.anything(),
+    );
   });
 
   it('finds swagger format spec files', async () => {
@@ -775,6 +873,65 @@ describe('SiteProcessor', () => {
     const sidebarWrite = writeCalls.find((call) => call[0].endsWith('_sidebar.md'));
     expect(sidebarWrite?.[1]).toContain('* [Overview.md](Overview.md)');
     expect(sidebarWrite?.[1]).toContain('* [api.v2](api.v2/api.v2)');
+  });
+
+  it('rewrites linked image paths relative to the generated nested page, not the dist root', async () => {
+    (safeFiles.generateTree as unknown as Mock).mockResolvedValue([
+      {
+        dir: 'root/sub',
+        name: 'SubPage',
+        level: 1,
+        parent: 'root',
+        mdFiles: [
+          {
+            name: 'sub.md',
+            content: '![Diagram](../images/pic.png)',
+          },
+        ],
+        mmdFiles: [],
+        descendants: [],
+      },
+    ]);
+
+    (safeFiles.pathExists as unknown as Mock).mockResolvedValue(true);
+    (safeFiles.readFileAsString as unknown as Mock).mockResolvedValue('# Content');
+    (safeFiles.copyFile as unknown as Mock).mockResolvedValue(undefined);
+    (safeFiles.ensureDir as unknown as Mock).mockResolvedValue(undefined);
+    (safeFiles.writeFile as unknown as Mock).mockResolvedValue(undefined);
+
+    await processor.prepareSite({ ...buildConfig, generateWebsite: true, distFolder: 'dist' });
+
+    const pageWrite = (safeFiles.writeFile as unknown as Mock).mock.calls.find((call) =>
+      String(call[0]).endsWith(path.join('dist', 'sub', 'SubPage.md')),
+    );
+    expect(pageWrite).toBeDefined();
+    expect(String(pageWrite?.[1])).toContain('](../images/pic.png)');
+    expect(String(pageWrite?.[1])).not.toContain('](images/pic.png)');
+  });
+
+  it('persists the cache after a successful build', async () => {
+    (safeFiles.generateTree as unknown as Mock).mockResolvedValue([
+      {
+        dir: 'root',
+        name: 'Home',
+        level: 0,
+        parent: null,
+        mdFiles: [{ name: 'Home.md', content: '# Home' }],
+        mmdFiles: [],
+        descendants: [],
+      },
+    ]);
+    (safeFiles.pathExists as unknown as Mock).mockResolvedValue(false);
+    (safeFiles.readFileAsString as unknown as Mock).mockResolvedValue('# Home');
+    (safeFiles.ensureDir as unknown as Mock).mockResolvedValue(undefined);
+    (safeFiles.writeFile as unknown as Mock).mockResolvedValue(undefined);
+
+    await processor.prepareSite(buildConfig, false);
+
+    const cacheWrite = (safeFiles.writeFile as unknown as Mock).mock.calls.find((call) =>
+      String(call[0]).endsWith('.c4dslbuilder.cache.json'),
+    );
+    expect(cacheWrite).toBeDefined();
   });
 
   it('handles null mdFiles and mmdFiles in root branch', async () => {

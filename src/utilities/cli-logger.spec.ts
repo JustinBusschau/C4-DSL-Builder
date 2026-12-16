@@ -52,6 +52,14 @@ describe('CliLogger', () => {
     }
   });
 
+  it('should suppress warn and error when log level only allows log', () => {
+    const logger = new CliLogger(TAG, 'log');
+
+    logger.warn(sampleMessage);
+    logger.error(sampleMessage);
+    expect(writeSpy).not.toHaveBeenCalled();
+  });
+
   it('should format error messages when an Error is passed', () => {
     const logger = new CliLogger(TAG, 'debug');
     const err = new Error('Something went wrong');

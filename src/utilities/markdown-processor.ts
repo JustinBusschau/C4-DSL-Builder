@@ -22,12 +22,8 @@ export class MarkdownProcessor extends ProcessorBase {
     MD += await this.buildDocumentBody(tree, buildConfig);
 
     const outPath = path.join(buildConfig.distFolder, `${buildConfig.projectName}.md`);
-    try {
-      await this.safeFiles.writeFile(outPath, MD);
-      this.logger.info(`Wrote ${buildConfig.projectName}.md to ${outPath}`);
-    } catch (err) {
-      this.logger.error(`Failed to write ${buildConfig.projectName}.md`, err);
-    }
+    await this.safeFiles.writeFile(outPath, MD);
+    this.logger.info(`Wrote ${buildConfig.projectName}.md to ${outPath}`);
   }
 
   async prepareMarkdown(buildConfig: BuildConfig): Promise<void> {

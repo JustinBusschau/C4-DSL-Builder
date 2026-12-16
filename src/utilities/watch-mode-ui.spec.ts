@@ -150,6 +150,25 @@ describe('WatchModeUI', () => {
       expect(rebuildMock).toHaveBeenCalled();
     });
 
+    it('should ignore unrelated key presses', () => {
+      stdinMock.isTTY = true;
+      ui.start();
+
+      const dataHandler = stdinMock.on.mock.calls.find((call) => call[0] === 'data')?.[1];
+
+      expect(() => dataHandler('x')).not.toThrow();
+      expect(processExitSpy).not.toHaveBeenCalled();
+    });
+
+    it('should ignore r key press when no rebuild handler is registered', () => {
+      stdinMock.isTTY = true;
+      ui.start();
+
+      const dataHandler = stdinMock.on.mock.calls.find((call) => call[0] === 'data')?.[1];
+
+      expect(() => dataHandler('r')).not.toThrow();
+    });
+
     it('should handle async rebuild errors', async () => {
       stdinMock.isTTY = true;
       const errorMock = vi.fn();

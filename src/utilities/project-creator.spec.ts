@@ -22,18 +22,24 @@ const configStoreInstance = {
 };
 
 vi.mock('./cli-logger.js', () => ({
-  CliLogger: vi.fn(() => mockLogger),
+  CliLogger: vi.fn(function () {
+    return mockLogger;
+  }),
 }));
 
 vi.mock('./paths.js', () => ({
-  Paths: vi.fn(() => ({
-    getPathFromMeta: vi.fn().mockReturnValue('/some/base/path/src/project-creator.js'),
-  })),
+  Paths: vi.fn(function () {
+    return {
+      getPathFromMeta: vi.fn().mockReturnValue('/some/base/path/src/project-creator.js'),
+    };
+  }),
 }));
 
 vi.mock('configstore', () => {
   return {
-    default: vi.fn(() => configStoreInstance),
+    default: vi.fn(function () {
+      return configStoreInstance;
+    }),
   };
 });
 
