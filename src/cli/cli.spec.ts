@@ -353,7 +353,7 @@ describe('CLI integration tests', () => {
     );
   });
 
-  it('runs "site" and generates docsify site files', async () => {
+  it('runs "site" and generates docsify site files, without serving', async () => {
     process.argv = ['node', 'cli', 'site', '--no-serve'];
     const { run } = await import('./cli.js');
     await run(logSpy);

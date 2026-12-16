@@ -32,18 +32,25 @@ export class Structurizr {
       return;
     }
 
+    // PATH resolution is intended here - docker and structurizr are user-installed tools
     try {
       if (dslCli === 'structurizr') {
         this.logger.log('Using local structurizr...');
-        execFileSync(
-          'structurizr',
-          ['export', '-workspace', workspacePath, '-format', 'mermaid', '-output', outputPath],
-          { stdio: 'inherit' },
-        );
+        const exportArgs = [
+          'export',
+          '-workspace',
+          workspacePath,
+          '-format',
+          'mermaid',
+          '-output',
+          outputPath,
+        ];
+        execFileSync('structurizr', exportArgs, { stdio: 'inherit' }); // NOSONAR
       } else {
         // already validated this is either `structurizr` or `docker` - so this path can only be `docker`
         this.logger.log('Using Dockerized structurizr...');
-        execFileSync('docker', ['pull', 'structurizr/structurizr:latest'], { stdio: 'inherit' });
+        const pullArgs = ['pull', 'structurizr/structurizr:latest'];
+        execFileSync('docker', pullArgs, { stdio: 'inherit' }); // NOSONAR
 
         // the container runs Linux, so in-container paths need forward slashes
         const containerWorkspacePath = workspacePath.split(path.sep).join(path.posix.sep);
@@ -55,25 +62,22 @@ export class Structurizr {
             ? ['--user', `${process.getuid()}:${process.getgid()}`]
             : [];
 
-        execFileSync(
-          'docker',
-          [
-            'run',
-            '--rm',
-            ...userArgs,
-            '-v',
-            `${process.cwd()}:/usr/local/structurizr`,
-            'structurizr/structurizr',
-            'export',
-            '-workspace',
-            containerWorkspacePath,
-            '-format',
-            'mermaid',
-            '-output',
-            containerOutputPath,
-          ],
-          { stdio: 'inherit' },
-        );
+        const runArgs = [
+          'run',
+          '--rm',
+          ...userArgs,
+          '-v',
+          `${process.cwd()}:/usr/local/structurizr`,
+          'structurizr/structurizr',
+          'export',
+          '-workspace',
+          containerWorkspacePath,
+          '-format',
+          'mermaid',
+          '-output',
+          containerOutputPath,
+        ];
+        execFileSync('docker', runArgs, { stdio: 'inherit' }); // NOSONAR
       }
     } catch (error) {
       this.logger.error('Failed to execute DSL command.', error);
