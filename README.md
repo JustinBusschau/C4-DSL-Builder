@@ -506,6 +506,9 @@ You can set it to any of the following (from most to least verbose):
 
 # Changelog
 
+- **v0.3.1**
+  - Dependency updates
+
 - **v0.3.0**
   - Switch to `structurizr/structurizr` docker image and new `.war`-file based CLI
 
