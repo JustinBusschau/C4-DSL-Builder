@@ -20,8 +20,7 @@ export enum OutputType {
 }
 
 type MermaidSource =
-  | { kind: 'file'; absolutePath: string }
-  | { kind: 'inline'; content: string; baseDir: string };
+  { kind: 'file'; absolutePath: string } | { kind: 'inline'; content: string; baseDir: string };
 
 type MermaidFileRef = {
   node: Link | Code;

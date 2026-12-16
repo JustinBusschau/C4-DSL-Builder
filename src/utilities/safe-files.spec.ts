@@ -35,7 +35,9 @@ vi.mock('fs', () => {
 });
 
 vi.mock('./cli-logger.js', () => ({
-  CliLogger: vi.fn(() => mockLogger),
+  CliLogger: vi.fn(function () {
+    return mockLogger;
+  }),
 }));
 
 import fsExtra from 'fs-extra';

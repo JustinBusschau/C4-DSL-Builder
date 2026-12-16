@@ -9,7 +9,9 @@ const mockLogger = {
 };
 
 vi.mock('./cli-logger.js', () => ({
-  CliLogger: vi.fn(() => mockLogger),
+  CliLogger: vi.fn(function () {
+    return mockLogger;
+  }),
 }));
 
 vi.mock('md-to-pdf', () => {

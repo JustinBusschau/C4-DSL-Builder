@@ -6,7 +6,9 @@ const mockLogger = {
 };
 
 vi.mock('./cli-logger.js', () => ({
-  CliLogger: vi.fn(() => mockLogger),
+  CliLogger: vi.fn(function () {
+    return mockLogger;
+  }),
 }));
 
 vi.mock('node:child_process', () => ({
@@ -14,9 +16,9 @@ vi.mock('node:child_process', () => ({
 }));
 
 vi.mock('./safe-files.js', () => ({
-  SafeFiles: vi.fn(() => ({
-    pathExists: vi.fn(),
-  })),
+  SafeFiles: vi.fn(function () {
+    return { pathExists: vi.fn() };
+  }),
 }));
 
 import path from 'node:path';

@@ -12,7 +12,9 @@ const configStoreInstance = {
 
 vi.mock('configstore', () => {
   return {
-    default: vi.fn(() => configStoreInstance),
+    default: vi.fn(function () {
+      return configStoreInstance;
+    }),
   };
 });
 
@@ -31,7 +33,9 @@ const mockLogger = {
 };
 
 vi.mock('../utilities/cli-logger.js', () => ({
-  CliLogger: vi.fn(() => mockLogger),
+  CliLogger: vi.fn(function () {
+    return mockLogger;
+  }),
 }));
 
 import { ConfigManager } from './config-manager.js';
@@ -120,6 +124,45 @@ describe('ConfigManager', () => {
 
     expect(configStoreInstance.delete).toHaveBeenCalledWith('passwordHash');
     expect(configStoreInstance.set).toHaveBeenCalledWith('passwordProtected', false);
+  });
+
+  it('neither stores nor clears a password hash when protected but no password given', async () => {
+    const protectedAnswers = {
+      ...answers,
+      passwordProtected: true,
+      password: undefined,
+    };
+    (inquirer.prompt as unknown as Mock).mockResolvedValue(protectedAnswers);
+
+    await manager.setConfig();
+
+    expect(configStoreInstance.set).not.toHaveBeenCalledWith(
+      'passwordHash',
+      expect.stringMatching(/^[a-f0-9]{64}$/),
+    );
+    expect(configStoreInstance.delete).not.toHaveBeenCalledWith('passwordHash');
+  });
+
+  it('does not store answers whose value is undefined', async () => {
+    (inquirer.prompt as unknown as Mock).mockResolvedValue({
+      ...answers,
+      webTheme: undefined,
+    });
+
+    await manager.setConfig();
+
+    expect(configStoreInstance.set).not.toHaveBeenCalledWith('webTheme', expect.anything());
+  });
+
+  it('does not store non-primitive answer values', async () => {
+    (inquirer.prompt as unknown as Mock).mockResolvedValue({
+      ...answers,
+      extraOption: { nested: true },
+    });
+
+    await manager.setConfig();
+
+    expect(configStoreInstance.set).not.toHaveBeenCalledWith('extraOption', expect.anything());
   });
 
   it('should correctly validate project name', async () => {
@@ -296,7 +339,7 @@ describe('ConfigManager', () => {
     expect(manager.getNumConfigValue('myKey')).toBe(12345);
   });
 
-  it('logs and returns empty string for non-string config value', () => {
+  it('logs and returns 0 for non-number config value', () => {
     configStoreInstance.get.mockReturnValue('someValue');
     const result = manager.getNumConfigValue('someKey');
     expect(result).toBe(0);
@@ -310,7 +353,7 @@ describe('ConfigManager', () => {
 
   it('handles setConfigValue when config store cannot be opened', async () => {
     const Configstore = (await import('configstore')).default as unknown as Mock;
-    Configstore.mockImplementationOnce(() => {
+    Configstore.mockImplementationOnce(function () {
       throw new Error('boom');
     });
     manager.setConfigValue('someKey', 'someValue');
@@ -319,7 +362,7 @@ describe('ConfigManager', () => {
 
   it('handles getStoredValue when config store cannot be opened', async () => {
     const Configstore = (await import('configstore')).default as unknown as Mock;
-    Configstore.mockImplementationOnce(() => {
+    Configstore.mockImplementationOnce(function () {
       throw new Error('boom');
     });
     const result = manager.getStrConfigValue('someKey');
@@ -334,7 +377,7 @@ describe('ConfigManager', () => {
 
   it('handles deleteConfig when config store cannot be opened', async () => {
     const Configstore = (await import('configstore')).default as unknown as Mock;
-    Configstore.mockImplementationOnce(() => {
+    Configstore.mockImplementationOnce(function () {
       throw new Error('boom');
     });
     manager.deleteConfig('someKey');
@@ -354,7 +397,7 @@ describe('ConfigManager', () => {
 
   it('handles resetConfig when config store cannot be opened', async () => {
     const Configstore = (await import('configstore')).default as unknown as Mock;
-    Configstore.mockImplementationOnce(() => {
+    Configstore.mockImplementationOnce(function () {
       throw new Error('boom');
     });
     manager.resetConfig();

@@ -59,7 +59,9 @@ vi.mock('../utilities/watch-mode-ui.js', () => {
     onRebuildRequest: undefined,
   };
   return {
-    WatchModeUI: vi.fn(() => mockInstance),
+    WatchModeUI: vi.fn(function () {
+      return mockInstance;
+    }),
   };
 });
 
@@ -78,7 +80,9 @@ const mockLogger = {
 };
 
 vi.mock('../utilities/cli-logger.js', () => ({
-  CliLogger: vi.fn(() => mockLogger),
+  CliLogger: vi.fn(function () {
+    return mockLogger;
+  }),
 }));
 
 vi.mock('../utilities/port-utils.js', async () => {
@@ -410,6 +414,12 @@ describe('CLI integration tests', () => {
     // Initial build (clean=false) + watcher emits ready
     expect(prepareMock).toHaveBeenCalledTimes(1);
 
+    const { WatchModeUI: WatchModeUIClass } = await import('../utilities/watch-mode-ui.js');
+    const watchUI = vi.mocked(WatchModeUIClass).mock.results[0].value;
+
+    watcher.emit('ready');
+    expect(watchUI.log).toHaveBeenCalledWith('Ready watching files');
+
     watcher.emit('all', 'somefile.md');
 
     await new Promise((resolve) => setTimeout(resolve, 400));
@@ -426,7 +436,7 @@ describe('CLI integration tests', () => {
 
     // Capture the onRebuildRequest callback
     const { WatchModeUI: WatchModeUIClass } = await import('../utilities/watch-mode-ui.js');
-    vi.mocked(WatchModeUIClass).mockImplementation(() => {
+    vi.mocked(WatchModeUIClass).mockImplementation(function () {
       const instance: {
         start: ReturnType<typeof vi.fn>;
         stop: ReturnType<typeof vi.fn>;
@@ -577,7 +587,7 @@ describe('CLI integration tests', () => {
     };
 
     const { WatchModeUI: WatchModeUIClass } = await import('../utilities/watch-mode-ui.js');
-    vi.mocked(WatchModeUIClass).mockImplementation(() => {
+    vi.mocked(WatchModeUIClass).mockImplementation(function () {
       Object.defineProperty(ui, 'onRebuildRequest', {
         set(fn: () => void) {
           rebuildCallback = fn;
@@ -624,7 +634,7 @@ describe('CLI integration tests', () => {
     };
 
     const { WatchModeUI: WatchModeUIClass } = await import('../utilities/watch-mode-ui.js');
-    vi.mocked(WatchModeUIClass).mockImplementation(() => {
+    vi.mocked(WatchModeUIClass).mockImplementation(function () {
       Object.defineProperty(ui, 'onRebuildRequest', {
         set(fn: () => void) {
           rebuildCallback = fn;

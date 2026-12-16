@@ -16,11 +16,15 @@ const mockPaths = {
 };
 
 vi.mock('./cli-logger.js', () => ({
-  CliLogger: vi.fn(() => mockLogger),
+  CliLogger: vi.fn(function () {
+    return mockLogger;
+  }),
 }));
 
 vi.mock('./paths.js', () => ({
-  Paths: vi.fn(() => mockPaths),
+  Paths: vi.fn(function () {
+    return mockPaths;
+  }),
 }));
 
 vi.mock('child_process', async () => {
@@ -117,6 +121,18 @@ describe('MermaidProcessor (CLI Logger Validated)', () => {
         chalk.red('Error generating Mermaid diagram:'),
         expect.any(Error),
       );
+    });
+
+    it('skips temp file cleanup when failure happens before temp file is created', async () => {
+      vi.spyOn(safeFiles, 'ensureDir').mockRejectedValueOnce(new Error('mkdir failed'));
+
+      const result = await processor.diagramFromMermaidString(diagramContent, outputPath);
+      expect(result).toBe(false);
+      expect(logger.error).toHaveBeenCalledWith(
+        chalk.red('Error generating Mermaid diagram:'),
+        expect.any(Error),
+      );
+      expect(safeFiles.removeFile).not.toHaveBeenCalled();
     });
 
     it('logs access failure but still removes temp file', async () => {
