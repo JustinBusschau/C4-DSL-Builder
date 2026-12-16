@@ -60,7 +60,7 @@ export class ProjectCreator {
     const { projectTemplate } = await inquirer.prompt<{ projectTemplate: ProjectTemplate }>([
       {
         name: 'projectTemplate',
-        type: 'list',
+        type: 'select',
         message: 'Choose project template:',
         choices: [
           { name: 'Sample project (with example documents)', value: 'sample' },

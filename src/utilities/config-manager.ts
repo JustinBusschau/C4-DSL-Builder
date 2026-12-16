@@ -263,7 +263,7 @@ export class ConfigManager {
             : this.getBoolConfigValue('embedMermaidDiagrams'),
       },
       {
-        type: 'list',
+        type: 'select',
         name: 'dslCli',
         message: 'Which Structurizr installation would you prefer to use:',
         choices: ['structurizr', 'docker'],
@@ -341,7 +341,7 @@ export class ConfigManager {
         default: this.getStrConfigValue('logo') || '',
       },
       {
-        type: 'list',
+        type: 'select',
         name: 'logoAlign',
         message: 'Logo alignment:',
         choices: ['left', 'center', 'right'],
@@ -349,7 +349,7 @@ export class ConfigManager {
         when: (answers) => !!answers.logo,
       },
       {
-        type: 'list',
+        type: 'select',
         name: 'logoPosition',
         message: 'Logo position:',
         choices: ['above', 'below'],
