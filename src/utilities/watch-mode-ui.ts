@@ -100,7 +100,7 @@ export class WatchModeUI {
 
     // Header
     console.log(chalk.bold.cyan('═'.repeat(60)));
-    console.log(chalk.bold.cyan('  C4 DSL Builder - Watch Mode'));
+    console.log(chalk.bold.cyan('  C4-DSL-Builder - Watch Mode'));
     console.log(chalk.bold.cyan('═'.repeat(60)));
     console.log();
 
