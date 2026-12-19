@@ -34,13 +34,19 @@ import { CliLogger } from './cli-logger.js';
 import { SiteProcessor } from './site-processor.js';
 import { MermaidProcessor } from './mermaid-processor.js';
 import { CacheManager } from './cache-manager.js';
+import {
+  createPasswordProtection,
+  decryptContent,
+  isEncryptedEnvelope,
+} from './password-crypto.js';
 
 describe('SiteProcessor', () => {
   const logSpy = new CliLogger('SiteProcessor.test', 'debug');
   let mermaid: MermaidProcessor;
   let processor: SiteProcessor;
   let safeFiles: SafeFiles;
-  const buildConfig: BuildConfig = {
+  let buildConfig: BuildConfig;
+  const makeBuildConfig = (): BuildConfig => ({
     rootFolder: 'root',
     distFolder: 'dist',
     embedMermaidDiagrams: true,
@@ -55,15 +61,20 @@ describe('SiteProcessor', () => {
     webSearch: true,
     docsifyTemplate: '',
     passwordProtected: false,
-    passwordHash: '',
+    passwordSalt: '',
+    passwordIterations: 0,
+    passwordWrapIv: '',
+    passwordWrappedDek: '',
+    passwordDek: '',
     logo: '',
     logoAlign: 'left',
     logoPosition: 'above',
     serve: false,
     generateWebsite: false,
-  };
+  });
 
   beforeEach(() => {
+    buildConfig = makeBuildConfig();
     vi.resetAllMocks();
     vi.clearAllMocks();
     safeFiles = {
@@ -255,9 +266,14 @@ describe('SiteProcessor', () => {
     );
   });
 
-  it('includes auth script in generated HTML when password protection is enabled', async () => {
+  it('includes password protection bootstrap in generated HTML when enabled', async () => {
+    const material = createPasswordProtection('test-password');
     buildConfig.passwordProtected = true;
-    buildConfig.passwordHash = 'abc123hash';
+    buildConfig.passwordSalt = material.passwordSalt;
+    buildConfig.passwordIterations = material.passwordIterations;
+    buildConfig.passwordWrapIv = material.passwordWrapIv;
+    buildConfig.passwordWrappedDek = material.passwordWrappedDek;
+    buildConfig.passwordDek = material.passwordDek;
     (safeFiles.generateTree as unknown as Mock).mockResolvedValue([]);
 
     const writeFileSpy = vi.spyOn(safeFiles, 'writeFile').mockResolvedValue();
@@ -266,15 +282,16 @@ describe('SiteProcessor', () => {
 
     const indexWrite = writeFileSpy.mock.calls.find((call) => call[0].endsWith('index.html'));
 
-    expect(indexWrite?.[1]).toContain('AUTH_HASH');
-    expect(indexWrite?.[1]).toContain('abc123hash');
-    expect(indexWrite?.[1]).toContain('Password Required');
-    expect(indexWrite?.[1]).toContain('sha256.min.js');
+    expect(indexWrite?.[1]).toContain('__C4DSL_PASSWORD_PROTECTION__');
+    expect(indexWrite?.[1]).toContain(material.passwordSalt);
+    expect(indexWrite?.[1]).toContain('Password required');
+    expect(indexWrite?.[1]).not.toContain('sha256.min.js');
+    expect(indexWrite?.[1]).not.toContain('AUTH_HASH');
+    expect(indexWrite?.[1]).not.toContain(buildConfig.passwordDek);
   });
 
-  it('does not include auth script in generated HTML when password protection is disabled', async () => {
+  it('does not include password protection bootstrap when disabled', async () => {
     buildConfig.passwordProtected = false;
-    buildConfig.passwordHash = '';
     (safeFiles.generateTree as unknown as Mock).mockResolvedValue([]);
 
     const writeFileSpy = vi.spyOn(safeFiles, 'writeFile').mockResolvedValue();
@@ -283,8 +300,60 @@ describe('SiteProcessor', () => {
 
     const indexWrite = writeFileSpy.mock.calls.find((call) => call[0].endsWith('index.html'));
 
-    expect(indexWrite?.[1]).not.toContain('AUTH_HASH');
-    expect(indexWrite?.[1]).not.toContain('Password Required');
+    expect(indexWrite?.[1]).not.toContain('__C4DSL_PASSWORD_PROTECTION__');
+    expect(indexWrite?.[1]).not.toContain('Password required');
+  });
+
+  it('encrypts markdown and sidebar content when password protection is enabled', async () => {
+    const material = createPasswordProtection('test-password');
+    buildConfig.passwordProtected = true;
+    buildConfig.passwordSalt = material.passwordSalt;
+    buildConfig.passwordIterations = material.passwordIterations;
+    buildConfig.passwordWrapIv = material.passwordWrapIv;
+    buildConfig.passwordWrappedDek = material.passwordWrappedDek;
+    buildConfig.passwordDek = material.passwordDek;
+
+    (safeFiles.generateTree as unknown as Mock).mockResolvedValue([
+      {
+        dir: 'root/folder',
+        name: 'TestPage',
+        level: 0,
+        mdFiles: [
+          {
+            name: 'test.md',
+            content: 'Secret architecture decision',
+          },
+        ],
+      },
+    ]);
+
+    (safeFiles.pathExists as unknown as Mock).mockResolvedValue(true);
+    (safeFiles.readFileAsString as unknown as Mock).mockResolvedValue(
+      'Secret architecture decision',
+    );
+    (safeFiles.copyFile as unknown as Mock).mockResolvedValue(undefined);
+    (safeFiles.ensureDir as unknown as Mock).mockResolvedValue(undefined);
+    (safeFiles.writeFile as unknown as Mock).mockResolvedValue(undefined);
+
+    await processor.prepareSite(buildConfig);
+
+    const mdWrite = (safeFiles.writeFile as Mock).mock.calls.find((call: [string, string]) =>
+      String(call[0]).endsWith('TestPage.md'),
+    );
+    const sidebarWrite = (safeFiles.writeFile as Mock).mock.calls.find((call: [string, string]) =>
+      String(call[0]).endsWith('_sidebar.md'),
+    );
+
+    expect(mdWrite).toBeDefined();
+    expect(sidebarWrite).toBeDefined();
+    expect(String(mdWrite?.[1])).not.toContain('Secret architecture decision');
+    expect(String(sidebarWrite?.[1])).not.toContain('TestPage');
+    expect(isEncryptedEnvelope(String(mdWrite?.[1]))).toBe(true);
+    expect(isEncryptedEnvelope(String(sidebarWrite?.[1]))).toBe(true);
+    expect(decryptContent(String(mdWrite?.[1]), material.passwordDek)).toContain(
+      'Secret architecture decision',
+    );
+    expect(decryptContent(String(sidebarWrite?.[1]), material.passwordDek)).toContain('TestPage');
   });
 
   it('falls back to default template and logs warning if custom template is missing export', async () => {
@@ -533,6 +602,110 @@ describe('SiteProcessor', () => {
       call[0].endsWith('_sidebar.md'),
     );
     expect(sidebarWrite?.[1]).toContain("* [OpenAPI](openapi.html ':ignore')");
+  });
+
+  it('warns and writes plaintext when password protection is enabled but no key is available', async () => {
+    buildConfig.passwordProtected = true;
+    buildConfig.passwordDek = '';
+    (safeFiles.generateTree as unknown as Mock).mockResolvedValue([
+      {
+        dir: 'root/folder',
+        name: 'TestPage',
+        level: 0,
+        mdFiles: [
+          {
+            name: 'test.md',
+            content: 'Plain content',
+          },
+        ],
+      },
+    ]);
+
+    (safeFiles.pathExists as unknown as Mock).mockResolvedValue(true);
+    (safeFiles.readFileAsString as unknown as Mock).mockResolvedValue('Plain content');
+    (safeFiles.copyFile as unknown as Mock).mockResolvedValue(undefined);
+    (safeFiles.ensureDir as unknown as Mock).mockResolvedValue(undefined);
+    (safeFiles.writeFile as unknown as Mock).mockResolvedValue(undefined);
+
+    await processor.prepareSite(buildConfig);
+
+    const mdWrite = (safeFiles.writeFile as Mock).mock.calls.find((call: [string, string]) =>
+      String(call[0]).endsWith('TestPage.md'),
+    );
+    expect(String(mdWrite?.[1])).toContain('Plain content');
+    expect(isEncryptedEnvelope(String(mdWrite?.[1]))).toBe(false);
+    expect(logSpy.warn).toHaveBeenCalledWith(
+      expect.stringContaining('no encryption key is available'),
+    );
+  });
+
+  it('falls back to copying OpenAPI spec when it cannot be read during encrypted build', async () => {
+    const material = createPasswordProtection('test-password');
+    buildConfig.passwordProtected = true;
+    buildConfig.passwordSalt = material.passwordSalt;
+    buildConfig.passwordIterations = material.passwordIterations;
+    buildConfig.passwordWrapIv = material.passwordWrapIv;
+    buildConfig.passwordWrappedDek = material.passwordWrappedDek;
+    buildConfig.passwordDek = material.passwordDek;
+
+    (safeFiles.generateTree as unknown as Mock).mockResolvedValue([]);
+    (safeFiles.readDir as unknown as Mock).mockResolvedValue(['api.yml']);
+    let apiReads = 0;
+    (safeFiles.readFileAsString as unknown as Mock).mockImplementation(async (p: string) => {
+      if (String(p).endsWith('api.yml')) {
+        apiReads += 1;
+        return apiReads === 1 ? 'openapi: 3.0.0\ninfo:\n  title: Secret API' : null;
+      }
+      return JSON.stringify({ version: 1, files: {} }, null, 2);
+    });
+
+    await processor.prepareSite(buildConfig, false);
+
+    expect(safeFiles.copyFile).toHaveBeenCalledWith(
+      path.join(buildConfig.rootFolder, 'api.yml'),
+      path.join(buildConfig.distFolder, 'api.yml'),
+    );
+    expect(logSpy.warn).toHaveBeenCalledWith(
+      expect.stringContaining('could not be read for encryption'),
+    );
+  });
+
+  it('encrypts OpenAPI spec and adds decrypt bootstrap when password protection is enabled', async () => {
+    const material = createPasswordProtection('test-password');
+    buildConfig.passwordProtected = true;
+    buildConfig.passwordSalt = material.passwordSalt;
+    buildConfig.passwordIterations = material.passwordIterations;
+    buildConfig.passwordWrapIv = material.passwordWrapIv;
+    buildConfig.passwordWrappedDek = material.passwordWrappedDek;
+    buildConfig.passwordDek = material.passwordDek;
+
+    (safeFiles.generateTree as unknown as Mock).mockResolvedValue([]);
+    (safeFiles.readDir as unknown as Mock).mockResolvedValue(['api.yml']);
+    (safeFiles.readFileAsString as unknown as Mock).mockResolvedValue(
+      'openapi: 3.0.0\ninfo:\n  title: Secret API',
+    );
+
+    await processor.prepareSite(buildConfig, false);
+
+    expect(safeFiles.copyFile).not.toHaveBeenCalledWith(
+      path.join(buildConfig.rootFolder, 'api.yml'),
+      path.join(buildConfig.distFolder, 'api.yml'),
+    );
+
+    const specWrite = (safeFiles.writeFile as unknown as Mock).mock.calls.find(
+      (call: [string, string]) => String(call[0]).endsWith('api.yml'),
+    );
+    const htmlWrite = (safeFiles.writeFile as unknown as Mock).mock.calls.find(
+      (call: [string, string]) => String(call[0]).endsWith('openapi.html'),
+    );
+
+    expect(specWrite).toBeDefined();
+    expect(String(specWrite?.[1])).not.toContain('Secret API');
+    expect(isEncryptedEnvelope(String(specWrite?.[1]))).toBe(true);
+    expect(decryptContent(String(specWrite?.[1]), material.passwordDek)).toContain('Secret API');
+
+    expect(String(htmlWrite?.[1])).toContain('__C4DSL_PASSWORD_PROTECTION__');
+    expect(String(htmlWrite?.[1])).toContain('__C4DSL_LOAD_PROTECTED_SITE__');
   });
 
   it('ignores non-OpenAPI YAML files and does not generate OpenAPI page', async () => {

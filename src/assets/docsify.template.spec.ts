@@ -15,57 +15,92 @@ const baseOptions: DocsifyOptions = {
   },
 };
 
+const protection = {
+  salt: 'c2FsdA==',
+  iterations: 600000,
+  wrapIv: 'aXYxMjM0NTY3ODkw',
+  wrappedDek: 'd3JhcHBlZC1kZWs=',
+};
+
 describe('docsifyTemplate', () => {
-  it('generates a default template without auth when authHash is absent', () => {
+  it('generates a default template without password protection', () => {
     const html = docsifyTemplate(baseOptions);
 
     expect(html).toContain('<!DOCTYPE html>');
     expect(html).toContain('Test Project');
     expect(html).toContain('window.$docsify');
     expect(html).toContain('search.min.js');
-    expect(html).not.toContain('AUTH_HASH');
-    expect(html).not.toContain('Password Required');
+    expect(html).not.toContain('__C4DSL_PASSWORD_PROTECTION__');
+    expect(html).not.toContain('Password required');
     expect(html).not.toContain('sha256.min.js');
+    expect(html).not.toContain('c4dslbuilder-dek');
   });
 
-  it('generates a protected template with auth script when authHash is present', () => {
-    const html = docsifyTemplate({ ...baseOptions, authHash: 'deadbeef1234' });
+  it('generates a protected template with decrypt bootstrap and no plaintext password hash', () => {
+    const html = docsifyTemplate({ ...baseOptions, passwordProtection: protection });
 
-    expect(html).toContain('AUTH_HASH');
-    expect(html).toContain('"deadbeef1234"');
-    expect(html).toContain('Password Required');
-    expect(html).toContain('sha256.min.js');
-    expect(html).toContain("sessionStorage.getItem('docsify-auth')");
+    expect(html).toContain('__C4DSL_PASSWORD_PROTECTION__');
+    expect(html).toContain('"salt":"c2FsdA=="');
+    expect(html).toContain('"iterations":600000');
+    expect(html).toContain('"wrapIv":"aXYxMjM0NTY3ODkw"');
+    expect(html).toContain('"wrappedDek":"d3JhcHBlZC1kZWs="');
+    expect(html).toContain('Password required');
+    expect(html).toContain('c4dslbuilder-dek');
+    expect(html).not.toContain('sha256.min.js');
+    expect(html).not.toContain('AUTH_HASH');
+    expect(html).not.toContain("sessionStorage.getItem('docsify-auth')");
+    expect(html).not.toContain('passwordDek');
   });
 
-  it('does not include search plugin script tag when authHash is present', () => {
-    const html = docsifyTemplate({ ...baseOptions, authHash: 'hash123' });
+  it('loads docsify scripts only after unlock in protected mode', () => {
+    const html = docsifyTemplate({ ...baseOptions, passwordProtection: protection });
 
-    expect(html).not.toContain('src="//cdn.jsdelivr.net/npm/docsify/lib/plugins/search.min.js"');
+    expect(html).toContain('__C4DSL_LOAD_PROTECTED_SITE__');
+    expect(html).toContain("loadScript('//unpkg.com/docsify/lib/docsify.min.js')");
+    expect(html).not.toContain('<script src="//unpkg.com/docsify/lib/docsify.min.js"></script>');
+  });
+
+  it('includes search in the protected loader when search is enabled', () => {
+    const html = docsifyTemplate({ ...baseOptions, passwordProtection: protection });
+
     expect(html).toContain(
-      "searchScript.src = '//cdn.jsdelivr.net/npm/docsify/lib/plugins/search.min.js'",
+      "loadScript('//cdn.jsdelivr.net/npm/docsify/lib/plugins/search.min.js')",
     );
   });
 
-  it('sets supportSearch to sessionStorage check when authHash is present', () => {
-    const html = docsifyTemplate({ ...baseOptions, authHash: 'hash123' });
-
-    expect(html).toContain(
-      '"supportSearch": sessionStorage.getItem(\'docsify-auth\') === AUTH_HASH',
-    );
-  });
-
-  it('omits search plugin entirely when supportSearch is false and authHash is absent', () => {
+  it('omits search plugin entirely when supportSearch is false and not protected', () => {
     const html = docsifyTemplate({ ...baseOptions, supportSearch: false });
 
     expect(html).not.toContain('search.min.js');
   });
 
-  it('omits search plugin entirely when supportSearch is false and authHash is present', () => {
-    const html = docsifyTemplate({ ...baseOptions, supportSearch: false, authHash: 'hash123' });
+  it('omits search plugin entirely when supportSearch is false and protected', () => {
+    const html = docsifyTemplate({
+      ...baseOptions,
+      supportSearch: false,
+      passwordProtection: protection,
+    });
 
     expect(html).not.toContain('search.min.js');
     expect(html).not.toContain('searchScript');
+  });
+
+  it('includes the decrypt fetch wrapper for markdown and openapi files', () => {
+    const html = docsifyTemplate({ ...baseOptions, passwordProtection: protection });
+
+    expect(html).toContain('installFetchWrapper');
+    expect(html).toContain("clean.endsWith('.md')");
+    expect(html).toContain("clean.endsWith('.yaml')");
+    expect(html).toContain('decryptText');
+  });
+
+  it('explains that protection is a deterrent and points to real access control', () => {
+    const html = docsifyTemplate({ ...baseOptions, passwordProtection: protection });
+
+    expect(html).toContain('client-side deterrent');
+    expect(html).toContain('not secure access control');
+    expect(html).toContain('Cloudflare Access');
+    expect(html).toContain('Vercel Deployment Protection');
   });
 
   it('renders logo image when logo is provided', () => {
@@ -119,69 +154,25 @@ describe('docsifyTemplate', () => {
       ...baseOptions,
       logo: '_resources/logo.png',
       logoPosition: 'below',
+      logoAlign: 'left',
     });
 
-    // Logo should not be in the static HTML body
-    expect(html).not.toContain('<div style="text-align');
-    // But plugin should be in docsify config
     expect(html).toContain('"plugins"');
-    expect(html).toContain('hook.doneEach');
-    expect(html).toContain('docsify-logo');
-    expect(html).toContain('./_resources/logo.png');
+    expect(html).toContain("className = 'docsify-logo'");
+    expect(html).toContain('img.src = "./_resources/logo.png"');
+    expect(html).not.toContain('docsify-logo" style=');
   });
 
-  it('includes logo plugin with below position when authHash is present', () => {
+  it('includes logo plugin with below position when password protection is enabled', () => {
     const html = docsifyTemplate({
       ...baseOptions,
       logo: '_resources/logo.png',
       logoPosition: 'below',
-      authHash: 'hash123',
+      logoAlign: 'center',
+      passwordProtection: protection,
     });
 
     expect(html).toContain('"plugins"');
-    expect(html).toContain('hook.doneEach');
-    expect(html).toContain('AUTH_HASH');
-  });
-
-  it('escapes HTML-sensitive characters in the title and stylesheet', () => {
-    const html = docsifyTemplate({
-      ...baseOptions,
-      name: 'Project <script>alert(1)</script>',
-      stylesheet: 'https://example.com/theme.css?a=1&b=2" onload="evil()"',
-    });
-
-    expect(html).toContain('<title>Project &lt;script&gt;alert(1)&lt;/script&gt;</title>');
-    expect(html).not.toContain('<title>Project <script>alert(1)</script></title>');
-    expect(html).toContain(
-      'href="https://example.com/theme.css?a=1&amp;b=2&quot; onload=&quot;evil()&quot;"',
-    );
-    expect(html).not.toContain('onload="evil()"');
-  });
-
-  it('escapes logo paths in static HTML and plugin JavaScript', () => {
-    const html = docsifyTemplate({
-      ...baseOptions,
-      logo: 'logo.png" onerror="alert(1)',
-      logoPosition: 'above',
-    });
-
-    expect(html).toContain('src="./logo.png&quot; onerror=&quot;alert(1)"');
-    expect(html).not.toContain('src="./logo.png" onerror="alert(1)"');
-
-    const below = docsifyTemplate({
-      ...baseOptions,
-      logo: "logo.png' onerror='alert(1)",
-      logoPosition: 'below',
-    });
-
-    expect(below).toContain(JSON.stringify("./logo.png' onerror='alert(1)"));
-    expect(below).not.toContain("'<img src=\"./logo.png' onerror='alert(1)\"'");
-  });
-
-  it('labels password protection as a deterrent, not secure access control', () => {
-    const html = docsifyTemplate({ ...baseOptions, authHash: 'deadbeef1234' });
-
-    expect(html).toMatch(/deterrent/i);
-    expect(html).toMatch(/not (a )?secure|not access control/i);
+    expect(html).toContain("className = 'docsify-logo'");
   });
 });

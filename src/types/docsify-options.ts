@@ -2,6 +2,13 @@ export type MermaidConfig = {
   querySelector: string;
 };
 
+export type PasswordProtection = {
+  salt: string;
+  iterations: number;
+  wrapIv: string;
+  wrappedDek: string;
+};
+
 export type DocsifyOptions = {
   name: string;
   repo: string;
@@ -11,7 +18,7 @@ export type DocsifyOptions = {
   stylesheet: string;
   supportSearch: boolean;
   mermaidConfig: MermaidConfig;
-  authHash?: string;
+  passwordProtection?: PasswordProtection;
   logo?: string;
   logoAlign?: 'left' | 'center' | 'right';
   logoPosition?: 'above' | 'below';
