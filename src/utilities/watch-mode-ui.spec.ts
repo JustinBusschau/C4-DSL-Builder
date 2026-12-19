@@ -280,7 +280,7 @@ describe('WatchModeUI', () => {
     it('should render header', () => {
       ui.start();
       const calls = consoleLogSpy.mock.calls.map((call) => call[0] as string | undefined);
-      expect(calls.some((text) => text?.includes('C4 DSL Builder'))).toBe(true);
+      expect(calls.some((text) => text?.includes('C4-DSL-Builder'))).toBe(true);
     });
 
     it('should show no activity message when history is empty', () => {

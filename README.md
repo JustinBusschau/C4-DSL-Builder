@@ -179,7 +179,7 @@ See below for more information on the various configuration items.
   
   **default**: `false`
 
-  When enabled, C4DSL-Builder encrypts the generated documentation content (Markdown pages, the sidebar, and the OpenAPI spec when present) with a key derived from the password you set during `config`. The generated site prompts for the password in the browser and decrypts the content before Docsify renders it. This blocks casual snooping and direct-link access to those content files, and it does not need a backend.
+  When enabled, C4-DSL-Builder encrypts the generated documentation content (Markdown pages, the sidebar, and the OpenAPI spec when present) with a key derived from the password you set during `config`. The generated site prompts for the password in the browser and decrypts the content before Docsify renders it. This blocks casual snooping and direct-link access to those content files, and it does not need a backend.
 
   This is a deterrent, not secure access control. A determined person who has the published files may still be able to recover the content (for example by offline password guessing, or by copying the content after it has been unlocked in the browser). Images and logos are not encrypted, so direct links to image files remain readable. The password protection key material is stored in the local `.c4dslbuilder` config file (which is gitignored), so a protected build needs that local config to be present.
 
@@ -480,7 +480,7 @@ You can set it to any of the following (from most to least verbose):
 
 ## Hosting with real access control
 
-Password protection in C4DSL-Builder is a deterrent. It encrypts the published documentation content to block casual snooping and direct-link access, but it does not provide real access control. If you need to restrict who can access the site, use an access control layer provided by your host or proxy.
+Password protection in C4-DSL-Builder is a deterrent. It encrypts the published documentation content to block casual snooping and direct-link access, but it does not provide real access control. If you need to restrict who can access the site, use an access control layer provided by your host or proxy.
 
 ### GitHub Pages
 
@@ -518,6 +518,9 @@ If you host the static files yourself (for example behind nginx, Apache, or Cadd
 - [Apache: Authentication and Authorization](https://httpd.apache.org/docs/current/howto/auth.html)
 
 # Changelog
+
+- **v0.3.3**
+  - Password crypto improvements
 
 - **v0.3.2**
   - Correct some render issues in docsify.
