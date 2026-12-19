@@ -1,11 +1,11 @@
 import inquirer, { DistinctQuestion } from 'inquirer';
 import chalk from 'chalk';
 import path from 'node:path';
-import { createHash } from 'node:crypto';
 import { CliLogger } from './cli-logger.js';
 import { BuildConfig } from '../types/build-config.js';
 import * as Constants from '../types/constants.js';
 import { readConfigFile, writeConfigFile, type ConfigData } from './config-file.js';
+import { createPasswordProtection } from './password-crypto.js';
 
 export class ConfigManager {
   constructor(private readonly logger: CliLogger = new CliLogger(ConfigManager.name)) {}
@@ -74,8 +74,17 @@ export class ConfigManager {
     );
   }
 
-  private hashPassword(password: string): string {
-    return createHash('sha256').update(password).digest('hex');
+  private createPasswordProtection(password: string) {
+    return createPasswordProtection(password);
+  }
+
+  private clearPasswordProtection(config: ConfigData): void {
+    delete config.passwordSalt;
+    delete config.passwordIterations;
+    delete config.passwordWrapIv;
+    delete config.passwordWrappedDek;
+    delete config.passwordDek;
+    delete config.passwordHash;
   }
 
   private isValidUrl(input: string): string | boolean {
@@ -330,9 +339,14 @@ export class ConfigManager {
       {
         type: 'password',
         name: 'password',
-        message: 'Enter password:',
+        message:
+          'Enter password (leave blank to keep the existing password when protection is already enabled):',
         when: (answers) => answers.passwordProtected,
-        validate: (input) => input.length >= 1 || 'Password cannot be empty',
+        validate: (input: string) => {
+          if (input.length >= 1) return true;
+          const hasExisting = this.getStrConfigValue('passwordDek').length > 0;
+          return hasExisting ? true : 'Password cannot be empty';
+        },
       },
       {
         type: 'input',
@@ -365,8 +379,18 @@ export class ConfigManager {
       return;
     }
 
+    const passwordKeys = new Set([
+      'password',
+      'passwordHash',
+      'passwordSalt',
+      'passwordIterations',
+      'passwordWrapIv',
+      'passwordWrappedDek',
+      'passwordDek',
+    ]);
+
     Object.entries(answers).forEach(([key, value]) => {
-      if (key === 'password' || value === undefined) {
+      if (passwordKeys.has(key) || value === undefined) {
         return;
       }
       if (typeof value === 'boolean' || typeof value === 'number' || typeof value === 'string') {
@@ -374,10 +398,14 @@ export class ConfigManager {
       }
     });
 
-    // Handle password separately: hash and store if enabled, clear if disabled
+    // Handle password separately: create key material and store when enabled with a new password,
+    // clear when disabled. If enabled but no new password is given, keep existing key material.
     if (answers.passwordProtected && answers.password) {
-      config.passwordHash = this.hashPassword(answers.password);
+      Object.assign(config, this.createPasswordProtection(answers.password));
+      delete config.passwordHash;
     } else if (!answers.passwordProtected) {
+      this.clearPasswordProtection(config);
+    } else {
       delete config.passwordHash;
     }
 
@@ -386,6 +414,23 @@ export class ConfigManager {
   }
 
   async getAllStoredConfig(): Promise<BuildConfig> {
+    const passwordProtected = this.getBoolConfigValue('passwordProtected');
+    const passwordDek = this.getStrConfigValue('passwordDek');
+    const hasKeyMaterial = passwordDek.length > 0;
+    const legacyHash = this.getStrConfigValue('passwordHash');
+
+    if (passwordProtected && !hasKeyMaterial) {
+      if (legacyHash.length > 0) {
+        this.logger.warn(
+          'Password protection is configured with an older format. Run `c4dslbuilder config` to set a password again so the site can be encrypted.',
+        );
+      } else {
+        this.logger.warn(
+          'Password protection is enabled but key material is missing. Run `c4dslbuilder config` to set a password again.',
+        );
+      }
+    }
+
     return {
       projectName: this.getStrConfigValue('projectName'),
       homepageName: this.getStrConfigValue('homepageName'),
@@ -400,8 +445,12 @@ export class ConfigManager {
       webTheme: this.getStrConfigValue('webTheme'),
       webSearch: this.getBoolConfigValue('webSearch'),
       docsifyTemplate: this.getStrConfigValue('docsifyTemplate'),
-      passwordProtected: this.getBoolConfigValue('passwordProtected'),
-      passwordHash: this.getStrConfigValue('passwordHash'),
+      passwordProtected: passwordProtected && hasKeyMaterial,
+      passwordSalt: this.getStrConfigValue('passwordSalt'),
+      passwordIterations: this.getNumConfigValue('passwordIterations'),
+      passwordWrapIv: this.getStrConfigValue('passwordWrapIv'),
+      passwordWrappedDek: this.getStrConfigValue('passwordWrappedDek'),
+      passwordDek,
       logo: this.getStrConfigValue('logo'),
       logoAlign: ((): 'left' | 'center' | 'right' => {
         const value = this.getStrConfigValue('logoAlign');

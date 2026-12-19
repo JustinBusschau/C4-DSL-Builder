@@ -33,6 +33,7 @@ vi.mock('../utilities/cli-logger.js', () => ({
 
 import { readConfigFile, writeConfigFile } from './config-file.js';
 import { ConfigManager } from './config-manager.js';
+import { decryptContent, encryptContent, unwrapDek } from './password-crypto.js';
 
 const answers: BuildConfig = {
   projectName: 'Demo',
@@ -49,7 +50,11 @@ const answers: BuildConfig = {
   webSearch: true,
   docsifyTemplate: 'src/doc.template.js',
   passwordProtected: false,
-  passwordHash: '',
+  passwordSalt: '',
+  passwordIterations: 0,
+  passwordWrapIv: '',
+  passwordWrappedDek: '',
+  passwordDek: '',
   logo: '_resources/logo.png',
   logoAlign: 'left',
   logoPosition: 'above',
@@ -83,9 +88,19 @@ describe('ConfigManager', () => {
 
     await manager.setConfig();
 
+    const passwordKeys = new Set([
+      'password',
+      'passwordHash',
+      'passwordSalt',
+      'passwordIterations',
+      'passwordWrapIv',
+      'passwordWrappedDek',
+      'passwordDek',
+    ]);
+
     expect(writeConfigFile).toHaveBeenCalledTimes(1);
     for (const [key, value] of Object.entries(answers)) {
-      if (key !== 'password' && key !== 'passwordHash') {
+      if (!passwordKeys.has(key)) {
         expect(lastWrite()).toMatchObject({ [key]: value });
       }
     }
@@ -99,7 +114,7 @@ describe('ConfigManager', () => {
     expect(logSpy.log).toHaveBeenNthCalledWith(2, expect.stringContaining('Configuration updated'));
   });
 
-  it('hashes and stores password when password protection is enabled', async () => {
+  it('stores password protection key material when protection is enabled', async () => {
     const protectedAnswers = {
       ...answers,
       passwordProtected: true,
@@ -109,14 +124,49 @@ describe('ConfigManager', () => {
 
     await manager.setConfig();
 
-    expect(lastWrite()).toMatchObject({
-      passwordHash: expect.stringMatching(/^[a-f0-9]{64}$/),
+    const written = lastWrite();
+    expect(written).toMatchObject({
       passwordProtected: true,
+      passwordSalt: expect.any(String),
+      passwordIterations: 600000,
+      passwordWrapIv: expect.any(String),
+      passwordWrappedDek: expect.any(String),
+      passwordDek: expect.any(String),
     });
-    expect(lastWrite()).not.toHaveProperty('password');
+    expect(written).not.toHaveProperty('password');
+    expect(written).not.toHaveProperty('passwordHash');
+
+    const dek = unwrapDek('secret123', {
+      salt: String(written?.passwordSalt),
+      iterations: Number(written?.passwordIterations),
+      wrapIv: String(written?.passwordWrapIv),
+      wrappedDek: String(written?.passwordWrappedDek),
+    });
+    expect(dek.toString('base64')).toBe(written?.passwordDek);
+
+    const encrypted = encryptContent('secret markdown', String(written?.passwordDek));
+    expect(encrypted).not.toContain('secret markdown');
+    expect(decryptContent(encrypted, String(written?.passwordDek))).toBe('secret markdown');
+    expect(() =>
+      unwrapDek('wrong-password', {
+        salt: String(written?.passwordSalt),
+        iterations: Number(written?.passwordIterations),
+        wrapIv: String(written?.passwordWrapIv),
+        wrappedDek: String(written?.passwordWrappedDek),
+      }),
+    ).toThrow();
   });
 
-  it('clears password hash when password protection is disabled', async () => {
+  it('clears password protection material when protection is disabled', async () => {
+    storedData = {
+      passwordProtected: true,
+      passwordSalt: 'salt',
+      passwordIterations: 600000,
+      passwordWrapIv: 'iv',
+      passwordWrappedDek: 'wrapped',
+      passwordDek: 'dek',
+      passwordHash: 'legacy',
+    };
     const unprotectedAnswers = {
       ...answers,
       passwordProtected: false,
@@ -125,11 +175,25 @@ describe('ConfigManager', () => {
 
     await manager.setConfig();
 
+    expect(lastWrite()).not.toHaveProperty('passwordSalt');
+    expect(lastWrite()).not.toHaveProperty('passwordIterations');
+    expect(lastWrite()).not.toHaveProperty('passwordWrapIv');
+    expect(lastWrite()).not.toHaveProperty('passwordWrappedDek');
+    expect(lastWrite()).not.toHaveProperty('passwordDek');
     expect(lastWrite()).not.toHaveProperty('passwordHash');
     expect(lastWrite()).toMatchObject({ passwordProtected: false });
   });
 
-  it('neither stores nor clears a password hash when protected but no password given', async () => {
+  it('keeps existing key material when protection stays enabled without a new password', async () => {
+    storedData = {
+      passwordProtected: true,
+      passwordSalt: 'existing-salt',
+      passwordIterations: 600000,
+      passwordWrapIv: 'existing-iv',
+      passwordWrappedDek: 'existing-wrapped',
+      passwordDek: 'existing-dek',
+      passwordHash: 'legacy-hash',
+    };
     const protectedAnswers = {
       ...answers,
       passwordProtected: true,
@@ -139,7 +203,15 @@ describe('ConfigManager', () => {
 
     await manager.setConfig();
 
-    expect(lastWrite()?.passwordHash).not.toMatch(/^[a-f0-9]{64}$/);
+    expect(lastWrite()).toMatchObject({
+      passwordProtected: true,
+      passwordSalt: 'existing-salt',
+      passwordIterations: 600000,
+      passwordWrapIv: 'existing-iv',
+      passwordWrappedDek: 'existing-wrapped',
+      passwordDek: 'existing-dek',
+    });
+    expect(lastWrite()).not.toHaveProperty('passwordHash');
   });
 
   it('does not store answers whose value is undefined', async () => {
@@ -254,7 +326,7 @@ describe('ConfigManager', () => {
     const prompts = promptSpy.mock.calls[0][0] as unknown as Array<{
       name: string;
       when?: (answers: { passwordProtected: boolean }) => boolean;
-      validate?: (input: string) => string | boolean;
+      validate?: (input: string, answers?: { passwordProtected: boolean }) => string | boolean;
     }>;
 
     const passwordPrompt = prompts.find((q) => q.name === 'password');
@@ -272,8 +344,11 @@ describe('ConfigManager', () => {
     }
 
     if (validate) {
-      expect(validate('secret')).toBe(true);
-      expect(validate('')).toBe('Password cannot be empty');
+      expect(validate('secret', { passwordProtected: true })).toBe(true);
+      expect(validate('', { passwordProtected: true })).toBe('Password cannot be empty');
+
+      storedData = { ...storedData, passwordDek: 'existing-dek' };
+      expect(validate('', { passwordProtected: true })).toBe(true);
     }
   });
 
@@ -539,7 +614,11 @@ describe('ConfigManager', () => {
       webSearch: true,
       docsifyTemplate: '',
       passwordProtected: false,
-      passwordHash: '',
+      passwordSalt: '',
+      passwordIterations: 0,
+      passwordWrapIv: '',
+      passwordWrappedDek: '',
+      passwordDek: '',
       logo: '',
       logoAlign: 'left',
       logoPosition: 'above',
@@ -564,7 +643,11 @@ describe('ConfigManager', () => {
       webSearch: true,
       docsifyTemplate: '',
       passwordProtected: false,
-      passwordHash: '',
+      passwordSalt: '',
+      passwordIterations: 0,
+      passwordWrapIv: '',
+      passwordWrappedDek: '',
+      passwordDek: '',
       logo: '',
       logoAlign: 'left',
       logoPosition: 'above',
@@ -579,6 +662,42 @@ describe('ConfigManager', () => {
     const config = await manager.getAllStoredConfig();
 
     expect(config.dslCli).toBe('structurizr');
+  });
+
+  it('disables legacy hash-only password protection and warns', async () => {
+    storedData = {
+      ...answers,
+      passwordProtected: true,
+      passwordHash: 'legacyhash',
+      passwordDek: '',
+      passwordSalt: '',
+      passwordWrapIv: '',
+      passwordWrappedDek: '',
+      passwordIterations: 0,
+    };
+
+    const config = await manager.getAllStoredConfig();
+
+    expect(config.passwordProtected).toBe(false);
+    expect(logSpy.warn).toHaveBeenCalledWith(expect.stringContaining('older format'));
+  });
+
+  it('disables password protection when key material is missing and warns', async () => {
+    storedData = {
+      ...answers,
+      passwordProtected: true,
+      passwordHash: '',
+      passwordDek: '',
+      passwordSalt: '',
+      passwordWrapIv: '',
+      passwordWrappedDek: '',
+      passwordIterations: 0,
+    };
+
+    const config = await manager.getAllStoredConfig();
+
+    expect(config.passwordProtected).toBe(false);
+    expect(logSpy.warn).toHaveBeenCalledWith(expect.stringContaining('key material is missing'));
   });
 
   it('maps a legacy structurizr-cli dslCli value to structurizr', async () => {

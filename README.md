@@ -179,7 +179,11 @@ See below for more information on the various configuration items.
   
   **default**: `false`
 
-  When enabled, the generated docsify site shows a password prompt before the page loads. This is a simple client-side deterrent only, not secure access control. The documentation content and the password hash are still included in the generated site, so anyone with the files can bypass or inspect it. Use proper server-side authentication or an access-controlled host if you need real protection.
+  When enabled, C4DSL-Builder encrypts the generated documentation content (Markdown pages, the sidebar, and the OpenAPI spec when present) with a key derived from the password you set during `config`. The generated site prompts for the password in the browser and decrypts the content before Docsify renders it. This blocks casual snooping and direct-link access to those content files, and it does not need a backend.
+
+  This is a deterrent, not secure access control. A determined person who has the published files may still be able to recover the content (for example by offline password guessing, or by copying the content after it has been unlocked in the browser). Images and logos are not encrypted, so direct links to image files remain readable. The password protection key material is stored in the local `.c4dslbuilder` config file (which is gitignored), so a protected build needs that local config to be present.
+
+  If you need real access control, put the hosted site behind an authenticating layer. See [Hosting with real access control](#hosting-with-real-access-control).
 
 - **Docsify template**
   
@@ -208,52 +212,22 @@ See below for more information on the various configuration items.
     homepage: string;
     stylesheet: string;
     supportSearch: boolean;
-    authHash?: string;
+    mermaidConfig: MermaidConfig;
+    passwordProtection?: {
+      salt: string;
+      iterations: number;
+      wrapIv: string;
+      wrappedDek: string;
+    };
     logo?: string;
     logoAlign?: 'left' | 'center' | 'right';
     logoPosition?: 'above' | 'below';
   };
   ```
 
-  The Docsify Template looks like this by default:
+  When `passwordProtection` is present, the generated site uses those public parameters to derive a key from the password entered in the browser and decrypt the protected content. The raw decryption key is not included in the generated site.
 
-  ```html
-  <!DOCTYPE html>
-  <html lang="en">
-  
-  <head>
-      <meta charset="UTF-8">
-      <title>${options.name}</title>
-      <meta http-equiv="X-UA-Compatible" content="IE=edge,chrome=1" />
-      <meta name="description" content="Description">
-      <meta name="viewport"
-      content="width=device-width, user-scalable=no, initial-scale=1.0, maximum-scale=1.0, minimum-scale=1.0">
-      <link rel="stylesheet" href="${options.stylesheet}">
-  </head>
-  
-  <body>
-      <div id="app"></div>
-      <script>
-      window.$docsify = ${JSON.stringify(options, null, 2)};
-      </script>
-      <script src="//unpkg.com/docsify/lib/docsify.min.js"></script>
-      <script src="//cdn.jsdelivr.net/npm/d3@7"></script>
-      <script type="module">
-          import mermaid from "https://cdn.jsdelivr.net/npm/mermaid@10/dist/mermaid.esm.min.mjs";
-          mermaid.initialize({ startOnLoad: true });
-          window.mermaid = mermaid;
-      </script>
-      <script src="//unpkg.com/docsify-mermaid@2.0.1/dist/docsify-mermaid.js"></script>
-      <script src="//unpkg.com/docsify-mermaid-zoom/dist/docsify-mermaid-zoom.js"></script>
-      <script src="//cdn.jsdelivr.net/npm/docsify/lib/plugins/zoom-image.min.js"></script>
-      ${
-        !!options.supportSearch &&
-        `<script src="//cdn.jsdelivr.net/npm/docsify/lib/plugins/search.min.js"></script>`
-      }
-  </body>
-  
-  </html>
-  ```
+  The default template is implemented in `src/assets/docsify.template.ts`. A custom template should return a complete HTML document and, if you want password protection to work, handle the `passwordProtection` option rather than assuming content is always plaintext.
 
 # Available commands
 
@@ -503,6 +477,45 @@ You can set it to any of the following (from most to least verbose):
       relative path
 
 ---
+
+## Hosting with real access control
+
+Password protection in C4DSL-Builder is a deterrent. It encrypts the published documentation content to block casual snooping and direct-link access, but it does not provide real access control. If you need to restrict who can access the site, use an access control layer provided by your host or proxy.
+
+### GitHub Pages
+
+GitHub Pages does not provide built-in password protection for published pages. Common options are:
+
+- Put the site behind [Cloudflare Access](https://developers.cloudflare.com/cloudflare-one/access-controls/applications/http-apps/self-hosted-public-app/) in front of a custom domain. Cloudflare Access can require an identity check before serving the site.
+- Host the site on a platform that provides access control (for example Vercel or Netlify) instead of GitHub Pages.
+
+GitHub Pages documentation: [About GitHub Pages](https://docs.github.com/en/pages/getting-started-with-github-pages/about-github-pages).
+
+### Vercel
+
+Vercel provides [Deployment Protection](https://vercel.com/docs/security/deployment-protection), including Password Protection, Vercel Authentication, and Trusted IPs. Availability depends on your Vercel plan.
+
+- [Password Protection](https://vercel.com/docs/security/deployment-protection/methods-to-protect-deployments/password-protection)
+- [Deployment Protection overview](https://vercel.com/docs/security/deployment-protection)
+
+### Netlify
+
+Netlify provides access control options for sites and deploys, including password protection and team-based access, depending on plan.
+
+- [Site protection and access control](https://docs.netlify.com/security/secure-access-to-sites/site-protection/)
+
+### Cloudflare Access
+
+Cloudflare Access can protect a static site (including a site hosted elsewhere) by placing Cloudflare in front of it and requiring users to authenticate before they can reach the application.
+
+- [Add a self-hosted public application](https://developers.cloudflare.com/cloudflare-one/access-controls/applications/http-apps/self-hosted-public-app/)
+
+### Basic auth (self-hosted)
+
+If you host the static files yourself (for example behind nginx, Apache, or Caddy), HTTP basic auth provides a real server-side access boundary. Configure it in your web server or reverse proxy.
+
+- [nginx: Restricting Access with HTTP Basic Authentication](https://docs.nginx.com/nginx/admin-guide/security-controls/configuring-http-basic-authentication/)
+- [Apache: Authentication and Authorization](https://httpd.apache.org/docs/current/howto/auth.html)
 
 # Changelog
 

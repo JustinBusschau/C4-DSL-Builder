@@ -7,10 +7,11 @@ import { CliLogger } from './cli-logger.js';
 import { MermaidProcessor } from './mermaid-processor.js';
 import { BuildConfig } from '../types/build-config.js';
 import { TreeItem } from '../types/tree-item.js';
-import { docsifyTemplate } from '../assets/docsify.template.js';
+import { docsifyTemplate, getPasswordProtectionScript } from '../assets/docsify.template.js';
 import { DocsifyOptions } from '../types/docsify-options.js';
 import { CacheManager } from './cache-manager.js';
 import * as Constants from '../types/constants.js';
+import { encryptContent } from './password-crypto.js';
 
 export class SiteProcessor extends ProcessorBase {
   constructor(
@@ -60,6 +61,19 @@ export class SiteProcessor extends ProcessorBase {
     }
   }
 
+  private maybeEncryptContent(content: string, buildConfig: BuildConfig): string {
+    if (!buildConfig.passwordProtected) {
+      return content;
+    }
+    if (!buildConfig.passwordDek) {
+      this.logger.warn(
+        'Password protection is enabled but no encryption key is available. Writing content without encryption.',
+      );
+      return content;
+    }
+    return encryptContent(content, buildConfig.passwordDek);
+  }
+
   private getOutputFileName(buildConfig: BuildConfig, dir: string, name: string): string {
     const destFldr = path.resolve(buildConfig.distFolder);
     const destPath = path.resolve(dir.replace(buildConfig.rootFolder, buildConfig.distFolder));
@@ -75,12 +89,14 @@ export class SiteProcessor extends ProcessorBase {
 
     MD += await this.processMarkdownDocument(item, buildConfig);
 
+    const output = this.maybeEncryptContent(MD, buildConfig);
+
     await this.safeFiles.ensureDir(
       path.resolve(item.dir.replace(buildConfig.rootFolder, buildConfig.distFolder)),
     );
     await this.safeFiles.writeFile(
       path.resolve(path.join(buildConfig.distFolder, destFileName)),
-      MD,
+      output,
     );
   }
 
@@ -132,7 +148,49 @@ export class SiteProcessor extends ProcessorBase {
   private async generateOpenApiPage(buildConfig: BuildConfig, specPath: string): Promise<void> {
     const specFileName = path.basename(specPath);
     const specDest = path.join(buildConfig.distFolder, specFileName);
-    await this.safeFiles.copyFile(specPath, specDest);
+
+    if (buildConfig.passwordProtected && buildConfig.passwordDek) {
+      const specContent = await this.safeFiles.readFileAsString(specPath);
+      if (specContent === null) {
+        this.logger.warn(`OpenAPI spec could not be read for encryption: ${specPath}`);
+        await this.safeFiles.copyFile(specPath, specDest);
+      } else {
+        await this.safeFiles.writeFile(
+          specDest,
+          encryptContent(specContent, buildConfig.passwordDek),
+        );
+      }
+    } else {
+      await this.safeFiles.copyFile(specPath, specDest);
+    }
+
+    const protectionScript =
+      buildConfig.passwordProtected && buildConfig.passwordDek
+        ? `${getPasswordProtectionScript({
+            salt: buildConfig.passwordSalt,
+            iterations: buildConfig.passwordIterations,
+            wrapIv: buildConfig.passwordWrapIv,
+            wrappedDek: buildConfig.passwordWrappedDek,
+          })}
+  <script>
+  (function() {
+    var pendingLoad = function() {
+      var gate = document.getElementById('c4dsl-password-gate');
+      if (gate) gate.remove();
+      var app = document.getElementById('swagger-ui');
+      if (app) app.style.display = '';
+      SwaggerUIBundle({ url: './${specFileName}', dom_id: '#swagger-ui' });
+    };
+    var app = document.getElementById('swagger-ui');
+    if (app) app.style.display = 'none';
+    if (window.__C4DSL_LOAD_PROTECTED_SITE__) {
+      window.__C4DSL_LOAD_PROTECTED_SITE__(pendingLoad);
+    }
+  })();
+  </script>`
+        : `<script>
+    SwaggerUIBundle({ url: './${specFileName}', dom_id: '#swagger-ui' });
+  </script>`;
 
     const html = `<!DOCTYPE html>
 <html lang="en">
@@ -144,9 +202,7 @@ export class SiteProcessor extends ProcessorBase {
 <body>
   <div id="swagger-ui"></div>
   <script src="https://cdn.jsdelivr.net/npm/swagger-ui-dist@5/swagger-ui-bundle.js"></script>
-  <script>
-    SwaggerUIBundle({ url: './${specFileName}', dom_id: '#swagger-ui' });
-  </script>
+  ${protectionScript}
 </body>
 </html>`;
 
@@ -189,7 +245,7 @@ export class SiteProcessor extends ProcessorBase {
     await this.safeFiles.ensureDir(path.resolve(buildConfig.distFolder));
     await this.safeFiles.writeFile(
       path.resolve(path.join(buildConfig.distFolder, '_sidebar.md')),
-      sidebar.trim(),
+      this.maybeEncryptContent(sidebar.trim(), buildConfig),
     );
   }
 
@@ -204,7 +260,14 @@ export class SiteProcessor extends ProcessorBase {
       stylesheet: buildConfig.webTheme,
       supportSearch: buildConfig.webSearch,
       mermaidConfig: { querySelector: '.mermaid' },
-      authHash: buildConfig.passwordProtected ? buildConfig.passwordHash : undefined,
+      passwordProtection: buildConfig.passwordProtected
+        ? {
+            salt: buildConfig.passwordSalt,
+            iterations: buildConfig.passwordIterations,
+            wrapIv: buildConfig.passwordWrapIv,
+            wrappedDek: buildConfig.passwordWrappedDek,
+          }
+        : undefined,
       logo: buildConfig.logo || undefined,
       logoAlign: buildConfig.logo ? buildConfig.logoAlign : undefined,
       logoPosition: buildConfig.logo ? buildConfig.logoPosition : undefined,
@@ -300,7 +363,10 @@ export class SiteProcessor extends ProcessorBase {
       webSearch: buildConfig.webSearch,
       docsifyTemplate: buildConfig.docsifyTemplate,
       passwordProtected: buildConfig.passwordProtected,
-      passwordHash: buildConfig.passwordHash,
+      passwordSalt: buildConfig.passwordSalt,
+      passwordIterations: buildConfig.passwordIterations,
+      passwordWrapIv: buildConfig.passwordWrapIv,
+      passwordWrappedDek: buildConfig.passwordWrappedDek,
       logo: buildConfig.logo,
       logoAlign: buildConfig.logoAlign,
       logoPosition: buildConfig.logoPosition,

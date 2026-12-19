@@ -14,7 +14,11 @@ export type BuildConfig = {
   webSearch: boolean;
   docsifyTemplate: string;
   passwordProtected: boolean;
-  passwordHash: string;
+  passwordSalt: string;
+  passwordIterations: number;
+  passwordWrapIv: string;
+  passwordWrappedDek: string;
+  passwordDek: string;
   logo: string;
   logoAlign: 'left' | 'center' | 'right';
   logoPosition: 'above' | 'below';
