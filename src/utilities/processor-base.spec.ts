@@ -103,7 +103,7 @@ describe('ProcessorBase', () => {
     );
   });
 
-  it('copyLinkedFiles copies assets and rewrites nested-site links relative to the page', async () => {
+  it('copyLinkedFiles copies assets and rewrites nested-site links relative to the site root', async () => {
     const config = makeConfig({ generateWebsite: true });
     const md = [
       '# Title',
@@ -123,7 +123,178 @@ describe('ProcessorBase', () => {
     );
     expect(result).toContain('![Logo](images/logo.png)');
     expect(result).toContain('[Readme](readme.md)');
-    expect(result).toContain("[Spec](files/spec.pdf ':ignore')");
+    expect(result).toContain("[Spec](nested/files/spec.pdf ':ignore')");
+  });
+
+  it('rewrites copied non-markdown links relative to the site root on section pages', async () => {
+    const config = makeConfig({ generateWebsite: true });
+
+    const result = await base.prepareMarkdownContent(
+      '[Open the swatch page](<staq-design-tokens.html>)',
+      'page.md',
+      '/repo/docs/Section A',
+      config,
+    );
+
+    expect(deps.safeFiles.copyFile).toHaveBeenCalledWith(
+      path.resolve('/repo/docs/Section A/staq-design-tokens.html'),
+      path.resolve('/repo/dist/Section A/staq-design-tokens.html'),
+    );
+    expect(result).toContain(
+      "[Open the swatch page](Section%20A/staq-design-tokens.html ':ignore')",
+    );
+  });
+
+  it('rewrites copied non-markdown links relative to the site root on the homepage', async () => {
+    const config = makeConfig({ generateWebsite: true });
+
+    const result = await base.prepareMarkdownContent(
+      '[Open the swatch page](<Section A/staq-design-tokens.html>)',
+      'overview.md',
+      '/repo/docs',
+      config,
+    );
+
+    expect(result).toContain(
+      "[Open the swatch page](Section%20A/staq-design-tokens.html ':ignore')",
+    );
+  });
+
+  it('keeps markdown links page-relative on section pages', async () => {
+    const config = makeConfig({ generateWebsite: true });
+
+    const result = await base.prepareMarkdownContent(
+      '[Other](other.md)',
+      'page.md',
+      '/repo/docs/Section A',
+      config,
+    );
+
+    expect(result).toContain('[Other](other.md)');
+    expect(result).not.toContain('Section%20A/other.md');
+  });
+
+  it('rewrites copied non-markdown links relative to dist for single-file builds', async () => {
+    const config = makeConfig({ generateWebsite: false });
+
+    const result = await base.prepareMarkdownContent(
+      '[Spec](files/spec.pdf)',
+      'index.md',
+      '/repo/docs/nested',
+      config,
+    );
+
+    expect(result).toContain("[Spec](nested/files/spec.pdf ':ignore')");
+  });
+
+  it('finds and copies percent-encoded link paths', async () => {
+    const config = makeConfig({ generateWebsite: true });
+
+    const result = await base.prepareMarkdownContent(
+      '[Swatches](Design%20tokens/staq-design-tokens.html)',
+      'overview.md',
+      '/repo/docs',
+      config,
+    );
+
+    expect(deps.safeFiles.copyFile).toHaveBeenCalledWith(
+      path.resolve('/repo/docs/Design tokens/staq-design-tokens.html'),
+      path.resolve('/repo/dist/Design tokens/staq-design-tokens.html'),
+    );
+    expect(result).toContain("[Swatches](Design%20tokens/staq-design-tokens.html ':ignore')");
+  });
+
+  it('finds and copies angle-bracketed link paths containing spaces', async () => {
+    const config = makeConfig({ generateWebsite: true });
+
+    const result = await base.prepareMarkdownContent(
+      '[Swatches](<Design tokens/staq-design-tokens.html>)',
+      'overview.md',
+      '/repo/docs',
+      config,
+    );
+
+    expect(deps.safeFiles.copyFile).toHaveBeenCalledWith(
+      path.resolve('/repo/docs/Design tokens/staq-design-tokens.html'),
+      path.resolve('/repo/dist/Design tokens/staq-design-tokens.html'),
+    );
+    expect(result).toContain("[Swatches](Design%20tokens/staq-design-tokens.html ':ignore')");
+  });
+
+  it('copies a linked file but keeps its fragment in the rewritten link', async () => {
+    const config = makeConfig({ generateWebsite: true });
+
+    const result = await base.prepareMarkdownContent(
+      '[Doc](file.html#part)',
+      'overview.md',
+      '/repo/docs',
+      config,
+    );
+
+    expect(deps.safeFiles.copyFile).toHaveBeenCalledWith(
+      path.resolve('/repo/docs/file.html'),
+      path.resolve('/repo/dist/file.html'),
+    );
+    expect(result).toContain("[Doc](file.html#part ':ignore')");
+  });
+
+  it('warns once and does not crash when a link URL cannot be decoded', async () => {
+    const result = await base.prepareMarkdownContent(
+      '[Bad](100%.html)',
+      'overview.md',
+      '/repo/docs',
+      makeConfig(),
+    );
+
+    expect(deps.logger.warn).toHaveBeenCalledTimes(1);
+    expect(deps.logger.warn).toHaveBeenCalledWith(
+      expect.stringContaining('Could not decode link URL'),
+    );
+    expect(result).toContain('[Bad](');
+  });
+
+  it.each([
+    'mailto:a@b.c',
+    'tel:+27123456789',
+    '#heading',
+    '//cdn.example.com/x.js',
+    'data:image/png;base64,AAAA',
+    'https://example.com/file.pdf',
+  ])('ignores non-local link %s', async (url: string) => {
+    const result = await base.prepareMarkdownContent(
+      `[x](${url})`,
+      'index.md',
+      '/repo/docs',
+      makeConfig(),
+    );
+
+    expect(deps.safeFiles.copyFile).not.toHaveBeenCalled();
+    expect(deps.logger.warn).not.toHaveBeenCalled();
+    expect(result).toContain(`[x](${url})`);
+  });
+
+  it.each(['httpd-notes.html', './file.html'])('treats %s as a local path', async (url: string) => {
+    await base.prepareMarkdownContent(`[x](${url})`, 'index.md', '/repo/docs', makeConfig());
+
+    expect(deps.safeFiles.copyFile).toHaveBeenCalledWith(
+      path.resolve('/repo/docs', url),
+      path.resolve('/repo/dist', url),
+    );
+  });
+
+  it('treats parent-relative paths as local', async () => {
+    const result = await base.prepareMarkdownContent(
+      '[x](../Folder/file.pdf)',
+      'page.md',
+      '/repo/docs/Section',
+      makeConfig({ generateWebsite: true }),
+    );
+
+    expect(deps.safeFiles.copyFile).toHaveBeenCalledWith(
+      path.resolve('/repo/docs/Folder/file.pdf'),
+      path.resolve('/repo/dist/Folder/file.pdf'),
+    );
+    expect(result).toContain("[x](Folder/file.pdf ':ignore')");
   });
 
   it('copyLinkedFiles warns and leaves link when source file is missing', async () => {

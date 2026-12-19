@@ -36,6 +36,7 @@ type LinkedFileRef = {
   absolutePath: string;
   destPath: string;
   relativePath: string;
+  urlSuffix: string;
 };
 
 export class ProcessorBase {
@@ -46,7 +47,25 @@ export class ProcessorBase {
   ) {}
 
   private isLocalPath(url: string): boolean {
-    return !url.startsWith('http');
+    return !url.startsWith('#') && !url.startsWith('//') && !/^[a-z][a-z0-9+.-]*:/i.test(url);
+  }
+
+  private splitUrlSuffix(url: string): { filePart: string; suffix: string } {
+    const suffixIndex = url.search(/[?#]/);
+    if (suffixIndex === -1) {
+      return { filePart: url, suffix: '' };
+    }
+    return { filePart: url.slice(0, suffixIndex), suffix: url.slice(suffixIndex) };
+  }
+
+  private urlToFilePath(url: string): string {
+    const { filePart } = this.splitUrlSuffix(url);
+    try {
+      return decodeURIComponent(filePart);
+    } catch {
+      this.logger.warn(`Could not decode link URL: ${url}`);
+      return filePart;
+    }
   }
 
   private isInsideRoot(absolutePath: string, rootFolder: string): boolean {
@@ -93,7 +112,7 @@ export class ProcessorBase {
         return;
       }
 
-      const absolutePath = path.resolve(contentLocation, node.url);
+      const absolutePath = path.resolve(contentLocation, this.urlToFilePath(node.url));
       if (!this.isInsideRoot(absolutePath, buildConfig.rootFolder)) {
         this.logger.warn(`Linked mermaid file is outside the allowed root folder: ${absolutePath}`);
         return;
@@ -225,7 +244,7 @@ export class ProcessorBase {
       ) {
         return;
       }
-      const absolutePath = path.resolve(contentLocation, node.url);
+      const absolutePath = path.resolve(contentLocation, this.urlToFilePath(node.url));
       if (!this.isInsideRoot(absolutePath, buildConfig.rootFolder)) {
         this.logger.warn(`Linked mermaid file is outside the allowed root folder: ${absolutePath}`);
         return;
@@ -275,7 +294,8 @@ export class ProcessorBase {
       if (!this.isLocalPath(node.url)) {
         return;
       }
-      const absolutePath = path.resolve(contentLocation, node.url);
+      const { suffix } = this.splitUrlSuffix(node.url);
+      const absolutePath = path.resolve(contentLocation, this.urlToFilePath(node.url));
       if (!this.isInsideRoot(absolutePath, buildConfig.rootFolder)) {
         this.logger.warn(`Linked file is outside the allowed root folder: ${absolutePath}`);
         return;
@@ -286,6 +306,7 @@ export class ProcessorBase {
         absolutePath,
         destPath,
         relativePath: this.toDistRelative(destPath, buildConfig),
+        urlSuffix: suffix,
       });
     });
 
@@ -298,7 +319,8 @@ export class ProcessorBase {
       ) {
         return;
       }
-      const absolutePath = path.resolve(contentLocation, node.url);
+      const { suffix } = this.splitUrlSuffix(node.url);
+      const absolutePath = path.resolve(contentLocation, this.urlToFilePath(node.url));
       if (!this.isInsideRoot(absolutePath, buildConfig.rootFolder)) {
         this.logger.warn(`Linked file is outside the allowed root folder: ${absolutePath}`);
         return;
@@ -309,6 +331,7 @@ export class ProcessorBase {
         absolutePath,
         destPath,
         relativePath: this.toDistRelative(destPath, buildConfig),
+        urlSuffix: suffix,
       });
     });
 
@@ -320,18 +343,27 @@ export class ProcessorBase {
     absolutePath: string,
     destPath: string,
     pageOutputDir: string,
+    buildConfig: BuildConfig,
+    urlSuffix: string,
   ): void {
-    node.url = path.relative(pageOutputDir, destPath);
-
     if (node.type === 'image') {
+      node.url = `${path.relative(pageOutputDir, destPath)}${urlSuffix}`;
       node.alt = node.alt ?? path.basename(absolutePath, path.extname(absolutePath));
       return;
     }
 
-    if (!node.url.endsWith('.md')) {
-      // non-md links should not be compiled (https://docsify.js.org/#/helpers?id=ignore-to-compile-link)
-      node.url = `${node.url.replaceAll(/\s/g, '%20')} ':ignore'`;
+    if (destPath.endsWith('.md')) {
+      node.url = `${path.relative(pageOutputDir, destPath)}${urlSuffix}`;
+      return;
     }
+
+    // non-md links should not be compiled and are resolved from the site root
+    // (https://docsify.js.org/#/helpers?id=ignore-to-compile-link)
+    const siteRelative = this.toDistRelative(destPath, buildConfig)
+      .split(path.sep)
+      .map((segment) => encodeURIComponent(segment))
+      .join('/');
+    node.url = `${siteRelative}${urlSuffix} ':ignore'`;
   }
 
   async copyLinkedFiles(
@@ -354,6 +386,8 @@ export class ProcessorBase {
           linkedItem.absolutePath,
           linkedItem.destPath,
           pageOutputDir,
+          buildConfig,
+          linkedItem.urlSuffix,
         );
         this.logger.info(`Copied file to ${linkedItem.relativePath}`);
       } catch (err) {

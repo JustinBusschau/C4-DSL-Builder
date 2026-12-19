@@ -1,4 +1,3 @@
-import Configstore from 'configstore';
 import inquirer, { DistinctQuestion } from 'inquirer';
 import chalk from 'chalk';
 import path from 'node:path';
@@ -6,46 +5,46 @@ import { createHash } from 'node:crypto';
 import { CliLogger } from './cli-logger.js';
 import { BuildConfig } from '../types/build-config.js';
 import * as Constants from '../types/constants.js';
+import { readConfigFile, writeConfigFile, type ConfigData } from './config-file.js';
 
 export class ConfigManager {
   constructor(private readonly logger: CliLogger = new CliLogger(ConfigManager.name)) {}
 
-  private openConfigStore(): Configstore | null {
-    let config: Configstore;
+  private get configFilePath(): string {
+    return path.join(process.cwd(), Constants.CONFIG_FILENAME);
+  }
+
+  private readConfig(): ConfigData | null {
     try {
-      config = new Configstore(
-        process.cwd().split(path.sep).splice(1).join('_'),
-        {},
-        {
-          configPath: path.join(process.cwd(), Constants.CONFIG_FILENAME),
-        },
-      );
+      return readConfigFile(this.configFilePath);
     } catch (error) {
       this.logger.error('Error accessing config store.', error);
       return null;
     }
-    return config;
+  }
+
+  private writeConfig(data: ConfigData): void {
+    try {
+      writeConfigFile(this.configFilePath, data);
+    } catch (error) {
+      this.logger.error('Error writing config store.', error);
+    }
   }
 
   private getStoredValue(key: string): string | boolean | undefined {
-    const config = this.openConfigStore();
+    const config = this.readConfig();
     if (!config) {
       this.logger.error('Failed to open config store.');
       return undefined;
     }
 
-    try {
-      const configValue = config.get(key) as string | boolean;
-      if (configValue === undefined) {
-        this.logger.warn(`Configuration key ${key} not found.`);
-        return undefined;
-      }
-
-      return configValue;
-    } catch (error) {
-      this.logger.error(`Error retrieving config value for ${key}.`, error);
+    const configValue = config[key] as string | boolean | undefined;
+    if (configValue === undefined) {
+      this.logger.warn(`Configuration key ${key} not found.`);
       return undefined;
     }
+
+    return configValue;
   }
 
   private printConfigValue(title: string, value: string) {
@@ -129,35 +128,36 @@ export class ConfigManager {
   }
 
   setConfigValue(key: string, value: string | boolean | number): void {
-    const config = this.openConfigStore();
+    const config = this.readConfig();
     if (!config) {
       this.logger.error('Failed to open config store.');
       return;
     }
 
-    config.set(key, value);
+    config[key] = value;
+    this.writeConfig(config);
   }
 
   deleteConfig(key: string): void {
-    const config = this.openConfigStore();
+    const config = this.readConfig();
     if (!config) {
       this.logger.error('Failed to open config store.');
       return;
     }
 
-    config.delete(key);
+    delete config[key];
+    this.writeConfig(config);
   }
 
   resetConfig(): void {
-    const config = this.openConfigStore();
+    const config = this.readConfig();
     if (!config) {
       this.logger.error('Failed to open config store.');
       return;
     }
 
     const projectName = this.getStrConfigValue('projectName');
-    config.clear();
-    config.set('projectName', projectName);
+    this.writeConfig({ projectName });
 
     this.logger.log(chalk.yellow(`✅ Configuration has been reset for project ${projectName}.`));
   }
@@ -359,11 +359,10 @@ export class ConfigManager {
     ];
     const answers = (await inquirer.prompt(questions)) as ConfigAnswers;
 
-    // Handle password separately: hash and store if enabled, clear if disabled
-    if (answers.passwordProtected && answers.password) {
-      this.setConfigValue('passwordHash', this.hashPassword(answers.password));
-    } else if (!answers.passwordProtected) {
-      this.deleteConfig('passwordHash');
+    const config = this.readConfig();
+    if (!config) {
+      this.logger.error('Failed to open config store.');
+      return;
     }
 
     Object.entries(answers).forEach(([key, value]) => {
@@ -371,10 +370,18 @@ export class ConfigManager {
         return;
       }
       if (typeof value === 'boolean' || typeof value === 'number' || typeof value === 'string') {
-        this.setConfigValue(key, value);
+        config[key] = value;
       }
     });
 
+    // Handle password separately: hash and store if enabled, clear if disabled
+    if (answers.passwordProtected && answers.password) {
+      config.passwordHash = this.hashPassword(answers.password);
+    } else if (!answers.passwordProtected) {
+      delete config.passwordHash;
+    }
+
+    this.writeConfig(config);
     this.logger.log(chalk.green('\n✅ Configuration updated successfully.'));
   }
 

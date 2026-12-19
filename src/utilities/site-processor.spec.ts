@@ -24,7 +24,10 @@ vi.mock('./mermaid-processor.js', () => ({
 }));
 
 import fs from 'node:fs/promises';
+import http from 'node:http';
+import os from 'node:os';
 import path from 'node:path';
+import type { AddressInfo } from 'node:net';
 import { SafeFiles } from './safe-files.js';
 import { BuildConfig } from '../types/build-config.js';
 import { CliLogger } from './cli-logger.js';
@@ -976,5 +979,70 @@ describe('SiteProcessor', () => {
     expect(sidebarContent).toContain('* [folder1](folder1/folder1.md)');
     expect(sidebarContent).not.toContain('Overview.md');
     expect(sidebarContent).not.toContain('diagram.mmd');
+  });
+
+  it('writes non-markdown links that resolve relative to index.html at the site root', async () => {
+    const tmpDir = await fs.mkdtemp(path.join(os.tmpdir(), 'site-processor-it-'));
+    const previousCwd = process.cwd();
+    const server = http.createServer();
+
+    try {
+      process.chdir(tmpDir);
+
+      const srcDir = path.join(tmpDir, 'src');
+      const sectionDir = path.join(srcDir, 'Section A');
+      const distDir = path.join(tmpDir, 'docs');
+      await fs.mkdir(sectionDir, { recursive: true });
+      await fs.writeFile(
+        path.join(sectionDir, 'page.md'),
+        '[Open the swatch page](<staq-design-tokens.html>)',
+      );
+      await fs.writeFile(
+        path.join(sectionDir, 'staq-design-tokens.html'),
+        '<!DOCTYPE html><html>swatches</html>',
+      );
+
+      const realProcessor = new SiteProcessor(new SafeFiles(logSpy), logSpy, mermaid);
+      await realProcessor.prepareSite(
+        {
+          ...buildConfig,
+          rootFolder: srcDir,
+          distFolder: distDir,
+          embedMermaidDiagrams: false,
+          generateWebsite: true,
+        },
+        false,
+      );
+
+      const pageOutput = await fs.readFile(path.join(distDir, 'Section A', 'Section A.md'), 'utf8');
+      const rewritten = pageOutput.match(/\[Open the swatch page\]\((\S+) ':ignore'\)/);
+      expect(rewritten?.[1]).toBe('Section%20A/staq-design-tokens.html');
+
+      server.on('request', (req, res) => {
+        const requestPath = decodeURIComponent((req.url ?? '/').split('?')[0]);
+        const filePath = path.join(distDir, requestPath);
+        fs.readFile(filePath)
+          .then((data) => {
+            res.writeHead(200);
+            res.end(data);
+          })
+          .catch(() => {
+            res.writeHead(404);
+            res.end();
+          });
+      });
+      await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve));
+      const { port } = server.address() as AddressInfo;
+
+      const response = await fetch(
+        `http://127.0.0.1:${port}${rewritten?.[1].startsWith('/') ? '' : '/'}${rewritten?.[1]}`,
+      );
+      expect(response.status).toBe(200);
+      expect(await response.text()).toContain('swatches');
+    } finally {
+      server.close();
+      process.chdir(previousCwd);
+      await fs.rm(tmpDir, { recursive: true, force: true });
+    }
   });
 });

@@ -1,11 +1,12 @@
 import { describe, it, beforeEach, afterEach, expect, vi } from 'vitest';
 import { CliLogger } from './cli-logger.js';
 
-vi.mock('configstore', () => {
+vi.mock('./config-file.js', () => {
   return {
-    default: vi.fn(function () {
-      throw new Error('Configstore constructor failure');
+    readConfigFile: vi.fn(function (): Record<string, unknown> {
+      throw new Error('readConfigFile failure');
     }),
+    writeConfigFile: vi.fn(),
   };
 });
 
@@ -44,39 +45,39 @@ describe('ConfigManager', () => {
     vi.clearAllMocks();
   });
 
-  it('handles constructor failure in openConfigStore', async () => {
+  it('handles config file read failure: get', async () => {
     const result = manager.getStrConfigValue('someKey');
     expect(result).toBe('');
     expect(logSpy.error).toHaveBeenCalledWith(
       'Error accessing config store.',
-      Error('Configstore constructor failure'),
+      Error('readConfigFile failure'),
     );
   });
 
-  it('handles constructor failure in openConfigStore: set', async () => {
+  it('handles config file read failure: set', async () => {
     const result = manager.setConfigValue('someKey', 'someValue');
     expect(result).toBe(undefined);
     expect(logSpy.error).toHaveBeenCalledWith(
       'Error accessing config store.',
-      Error('Configstore constructor failure'),
+      Error('readConfigFile failure'),
     );
   });
 
-  it('handles constructor failure in openConfigStore: delete', async () => {
+  it('handles config file read failure: delete', async () => {
     const result = manager.deleteConfig('someKey');
     expect(result).toBe(undefined);
     expect(logSpy.error).toHaveBeenCalledWith(
       'Error accessing config store.',
-      Error('Configstore constructor failure'),
+      Error('readConfigFile failure'),
     );
   });
 
-  it('handles constructor failure in openConfigStore: reset', async () => {
+  it('handles config file read failure: reset', async () => {
     const result = manager.resetConfig();
     expect(result).toBe(undefined);
     expect(logSpy.error).toHaveBeenCalledWith(
       'Error accessing config store.',
-      Error('Configstore constructor failure'),
+      Error('readConfigFile failure'),
     );
   });
 });
