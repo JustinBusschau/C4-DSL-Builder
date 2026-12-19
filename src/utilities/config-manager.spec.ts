@@ -3,20 +3,13 @@ import { CliLogger } from './cli-logger.js';
 import type { BuildConfig } from '../types/build-config.js';
 import inquirer from 'inquirer';
 
-const configStoreInstance = {
-  get: vi.fn(),
-  set: vi.fn(),
-  delete: vi.fn(),
-  clear: vi.fn(),
-};
+let storedData: Record<string, unknown>;
+let writtenConfigs: Record<string, unknown>[];
 
-vi.mock('configstore', () => {
-  return {
-    default: vi.fn(function () {
-      return configStoreInstance;
-    }),
-  };
-});
+vi.mock('./config-file.js', () => ({
+  readConfigFile: vi.fn(),
+  writeConfigFile: vi.fn(),
+}));
 
 vi.mock('inquirer', () => ({
   default: {
@@ -38,6 +31,7 @@ vi.mock('../utilities/cli-logger.js', () => ({
   }),
 }));
 
+import { readConfigFile, writeConfigFile } from './config-file.js';
 import { ConfigManager } from './config-manager.js';
 
 const answers: BuildConfig = {
@@ -67,8 +61,16 @@ describe('ConfigManager', () => {
   const logSpy = new CliLogger('ConfigManager.test', 'debug');
   let manager: ConfigManager;
 
+  const lastWrite = (): Record<string, unknown> | undefined => writtenConfigs.at(-1);
+
   beforeEach(() => {
     vi.clearAllMocks();
+    storedData = {};
+    writtenConfigs = [];
+    vi.mocked(readConfigFile).mockImplementation(() => storedData);
+    vi.mocked(writeConfigFile).mockImplementation((_filePath, data) => {
+      writtenConfigs.push(data);
+    });
     manager = new ConfigManager(logSpy);
   });
 
@@ -81,11 +83,13 @@ describe('ConfigManager', () => {
 
     await manager.setConfig();
 
+    expect(writeConfigFile).toHaveBeenCalledTimes(1);
     for (const [key, value] of Object.entries(answers)) {
-      if (key !== 'password') {
-        expect(configStoreInstance.set).toHaveBeenCalledWith(key, value);
+      if (key !== 'password' && key !== 'passwordHash') {
+        expect(lastWrite()).toMatchObject({ [key]: value });
       }
     }
+    expect(lastWrite()).not.toHaveProperty('passwordHash');
 
     expect(logSpy.log).toHaveBeenCalledTimes(2);
     expect(logSpy.log).toHaveBeenNthCalledWith(
@@ -105,12 +109,11 @@ describe('ConfigManager', () => {
 
     await manager.setConfig();
 
-    expect(configStoreInstance.set).toHaveBeenCalledWith(
-      'passwordHash',
-      expect.stringMatching(/^[a-f0-9]{64}$/),
-    );
-    expect(configStoreInstance.set).toHaveBeenCalledWith('passwordProtected', true);
-    expect(configStoreInstance.set).not.toHaveBeenCalledWith('password', expect.anything());
+    expect(lastWrite()).toMatchObject({
+      passwordHash: expect.stringMatching(/^[a-f0-9]{64}$/),
+      passwordProtected: true,
+    });
+    expect(lastWrite()).not.toHaveProperty('password');
   });
 
   it('clears password hash when password protection is disabled', async () => {
@@ -122,8 +125,8 @@ describe('ConfigManager', () => {
 
     await manager.setConfig();
 
-    expect(configStoreInstance.delete).toHaveBeenCalledWith('passwordHash');
-    expect(configStoreInstance.set).toHaveBeenCalledWith('passwordProtected', false);
+    expect(lastWrite()).not.toHaveProperty('passwordHash');
+    expect(lastWrite()).toMatchObject({ passwordProtected: false });
   });
 
   it('neither stores nor clears a password hash when protected but no password given', async () => {
@@ -136,11 +139,7 @@ describe('ConfigManager', () => {
 
     await manager.setConfig();
 
-    expect(configStoreInstance.set).not.toHaveBeenCalledWith(
-      'passwordHash',
-      expect.stringMatching(/^[a-f0-9]{64}$/),
-    );
-    expect(configStoreInstance.delete).not.toHaveBeenCalledWith('passwordHash');
+    expect(lastWrite()?.passwordHash).not.toMatch(/^[a-f0-9]{64}$/);
   });
 
   it('does not store answers whose value is undefined', async () => {
@@ -151,7 +150,7 @@ describe('ConfigManager', () => {
 
     await manager.setConfig();
 
-    expect(configStoreInstance.set).not.toHaveBeenCalledWith('webTheme', expect.anything());
+    expect(lastWrite()?.webTheme).toBeUndefined();
   });
 
   it('does not store non-primitive answer values', async () => {
@@ -162,7 +161,29 @@ describe('ConfigManager', () => {
 
     await manager.setConfig();
 
-    expect(configStoreInstance.set).not.toHaveBeenCalledWith('extraOption', expect.anything());
+    expect(lastWrite()).not.toHaveProperty('extraOption');
+  });
+
+  it('logs an error and does not write when the config cannot be read during setConfig', async () => {
+    (inquirer.prompt as unknown as Mock).mockResolvedValue(answers);
+    vi.mocked(readConfigFile).mockImplementation(() => {
+      throw new Error('unreadable');
+    });
+
+    await manager.setConfig();
+
+    expect(logSpy.error).toHaveBeenCalledWith('Failed to open config store.');
+    expect(writeConfigFile).not.toHaveBeenCalled();
+  });
+
+  it('logs an error when writing the config file fails', () => {
+    vi.mocked(writeConfigFile).mockImplementation(() => {
+      throw new Error('read-only file');
+    });
+
+    manager.setConfigValue('projectName', 'Demo');
+
+    expect(logSpy.error).toHaveBeenCalledWith('Error writing config store.', expect.any(Error));
   });
 
   it('should correctly validate project name', async () => {
@@ -303,44 +324,44 @@ describe('ConfigManager', () => {
   });
 
   it('gets string config value when valid', () => {
-    configStoreInstance.get.mockReturnValue('my-value');
+    storedData = { myKey: 'my-value' };
     expect(manager.getStrConfigValue('myKey')).toBe('my-value');
   });
 
   it('logs and returns empty string for non-string config value', () => {
-    configStoreInstance.get.mockReturnValue(true);
+    storedData = { someKey: true };
     const result = manager.getStrConfigValue('someKey');
     expect(result).toBe('');
     expect(logSpy.info).toHaveBeenCalledWith(expect.stringContaining('Expected string'));
   });
 
   it('gets boolean config value when valid boolean', () => {
-    configStoreInstance.get.mockReturnValue(true);
+    storedData = { boolKey: true };
     expect(manager.getBoolConfigValue('boolKey')).toBe(true);
   });
 
   it('parses "yes"/"no" strings as booleans', () => {
-    configStoreInstance.get.mockReturnValue('yes');
+    storedData = { boolKey: 'yes' };
     expect(manager.getBoolConfigValue('boolKey')).toBe(true);
 
-    configStoreInstance.get.mockReturnValue('no');
+    storedData = { boolKey: 'no' };
     expect(manager.getBoolConfigValue('boolKey')).toBe(false);
   });
 
   it('logs and returns false for invalid boolean value', () => {
-    configStoreInstance.get.mockReturnValue('maybe');
+    storedData = { boolKey: 'maybe' };
     const result = manager.getBoolConfigValue('boolKey');
     expect(result).toBe(false);
     expect(logSpy.info).toHaveBeenCalledWith(expect.stringContaining('Expected boolean'));
   });
 
   it('gets number config value when valid', () => {
-    configStoreInstance.get.mockReturnValue(12345);
+    storedData = { myKey: 12345 };
     expect(manager.getNumConfigValue('myKey')).toBe(12345);
   });
 
   it('logs and returns 0 for non-number config value', () => {
-    configStoreInstance.get.mockReturnValue('someValue');
+    storedData = { someKey: 'someValue' };
     const result = manager.getNumConfigValue('someKey');
     expect(result).toBe(0);
     expect(logSpy.info).toHaveBeenCalledWith(expect.stringContaining('Expected number'));
@@ -348,12 +369,14 @@ describe('ConfigManager', () => {
 
   it('calls setConfigValue correctly', () => {
     manager.setConfigValue('someKey', 'someValue');
-    expect(configStoreInstance.set).toHaveBeenCalledWith('someKey', 'someValue');
+    expect(writeConfigFile).toHaveBeenCalledWith(
+      expect.stringContaining('.c4dslbuilder'),
+      expect.objectContaining({ someKey: 'someValue' }),
+    );
   });
 
   it('handles setConfigValue when config store cannot be opened', async () => {
-    const Configstore = (await import('configstore')).default as unknown as Mock;
-    Configstore.mockImplementationOnce(function () {
+    vi.mocked(readConfigFile).mockImplementationOnce(() => {
       throw new Error('boom');
     });
     manager.setConfigValue('someKey', 'someValue');
@@ -361,8 +384,7 @@ describe('ConfigManager', () => {
   });
 
   it('handles getStoredValue when config store cannot be opened', async () => {
-    const Configstore = (await import('configstore')).default as unknown as Mock;
-    Configstore.mockImplementationOnce(function () {
+    vi.mocked(readConfigFile).mockImplementationOnce(() => {
       throw new Error('boom');
     });
     const result = manager.getStrConfigValue('someKey');
@@ -371,13 +393,14 @@ describe('ConfigManager', () => {
   });
 
   it('calls deleteConfig correctly', () => {
+    storedData = { someKey: 'someValue', otherKey: 'keep' };
     manager.deleteConfig('someKey');
-    expect(configStoreInstance.delete).toHaveBeenCalledWith('someKey');
+    expect(lastWrite()).not.toHaveProperty('someKey');
+    expect(lastWrite()).toMatchObject({ otherKey: 'keep' });
   });
 
   it('handles deleteConfig when config store cannot be opened', async () => {
-    const Configstore = (await import('configstore')).default as unknown as Mock;
-    Configstore.mockImplementationOnce(function () {
+    vi.mocked(readConfigFile).mockImplementationOnce(() => {
       throw new Error('boom');
     });
     manager.deleteConfig('someKey');
@@ -385,10 +408,11 @@ describe('ConfigManager', () => {
   });
 
   it('resets config and logs confirmation', () => {
-    configStoreInstance.get.mockReturnValue('DemoProject');
+    storedData = { projectName: 'DemoProject' };
     manager.resetConfig();
-    expect(configStoreInstance.clear).toHaveBeenCalled();
-    expect(configStoreInstance.set).toHaveBeenCalledWith('projectName', 'DemoProject');
+    expect(writeConfigFile).toHaveBeenCalledWith(expect.any(String), {
+      projectName: 'DemoProject',
+    });
 
     expect(logSpy.log).toHaveBeenCalledWith(
       expect.stringContaining('Configuration has been reset for project DemoProject'),
@@ -396,8 +420,7 @@ describe('ConfigManager', () => {
   });
 
   it('handles resetConfig when config store cannot be opened', async () => {
-    const Configstore = (await import('configstore')).default as unknown as Mock;
-    Configstore.mockImplementationOnce(function () {
+    vi.mocked(readConfigFile).mockImplementationOnce(() => {
       throw new Error('boom');
     });
     manager.resetConfig();
@@ -405,25 +428,7 @@ describe('ConfigManager', () => {
   });
 
   it('prints all config values in listConfig()', () => {
-    configStoreInstance.get.mockReturnValueOnce(answers.projectName);
-    configStoreInstance.get.mockReturnValueOnce(answers.homepageName);
-    configStoreInstance.get.mockReturnValueOnce(answers.rootFolder);
-    configStoreInstance.get.mockReturnValueOnce(answers.distFolder);
-    configStoreInstance.get.mockReturnValueOnce(answers.dslCli);
-    configStoreInstance.get.mockReturnValueOnce(answers.workspaceDsl);
-    configStoreInstance.get.mockReturnValueOnce(answers.embedMermaidDiagrams);
-    configStoreInstance.get.mockReturnValueOnce(answers.pdfCss);
-    configStoreInstance.get.mockReturnValueOnce(answers.servePort);
-    configStoreInstance.get.mockReturnValueOnce(answers.repoName);
-    configStoreInstance.get.mockReturnValueOnce(answers.webTheme);
-    configStoreInstance.get.mockReturnValueOnce(answers.webSearch);
-    configStoreInstance.get.mockReturnValueOnce(answers.docsifyTemplate);
-    configStoreInstance.get.mockReturnValueOnce(answers.passwordProtected);
-    configStoreInstance.get.mockReturnValueOnce(answers.logo);
-    configStoreInstance.get.mockReturnValueOnce(answers.logoAlign);
-    configStoreInstance.get.mockReturnValueOnce(answers.logoPosition);
-    configStoreInstance.get.mockReturnValueOnce(answers.serve);
-    configStoreInstance.get.mockReturnValueOnce(answers.generateWebsite);
+    storedData = { ...answers };
     manager.listConfig();
 
     expect(logSpy.log).toHaveBeenCalledTimes(18); // 17 for the settable config values, 1 for the header
@@ -493,11 +498,12 @@ describe('ConfigManager', () => {
   });
 
   it('prints "Not set" when config value is empty or invalid in listConfig', () => {
-    configStoreInstance.get.mockImplementation((key: string) => {
-      if (['projectName', 'homepageName', 'logo'].includes(key)) return '';
-      if (['rootFolder'].includes(key)) return 'undefined';
-      return undefined;
-    });
+    storedData = {
+      projectName: '',
+      homepageName: '',
+      logo: '',
+      rootFolder: 'undefined',
+    };
 
     manager.listConfig();
 
@@ -507,38 +513,39 @@ describe('ConfigManager', () => {
     expect(logSpy.log).toHaveBeenCalledWith(expect.stringMatching(/Logo.*Not set/));
   });
 
-  it('handles invalid config store instance gracefully', () => {
-    const err = new Error('Config store error');
-    configStoreInstance.get.mockImplementation(() => {
-      throw err;
+  it('handles unreadable config file gracefully', () => {
+    vi.mocked(readConfigFile).mockImplementation(() => {
+      throw new Error('Invalid config file');
     });
     const result = manager.getStrConfigValue('someKey');
     expect(result).toBe('');
-    expect(logSpy.error).toHaveBeenCalledWith('Error retrieving config value for someKey.', err);
+    expect(logSpy.error).toHaveBeenCalledWith('Error accessing config store.', expect.any(Error));
+    expect(logSpy.error).toHaveBeenCalledWith('Failed to open config store.');
   });
 
   it('gets all stored config values correctly', async () => {
-    configStoreInstance.get
-      .mockReturnValueOnce('DemoProject')
-      .mockReturnValueOnce('Home')
-      .mockReturnValueOnce('./src')
-      .mockReturnValueOnce('./dist')
-      .mockReturnValueOnce('docker')
-      .mockReturnValueOnce('workspace.dsl')
-      .mockReturnValueOnce(true)
-      .mockReturnValueOnce('_resources/pdf.css')
-      .mockReturnValueOnce(8000)
-      .mockReturnValueOnce('https://github.com/user/repo')
-      .mockReturnValueOnce('https://theme.css')
-      .mockReturnValueOnce(true)
-      .mockReturnValueOnce('')
-      .mockReturnValueOnce(false)
-      .mockReturnValueOnce('')
-      .mockReturnValueOnce('')
-      .mockReturnValueOnce('left')
-      .mockReturnValueOnce('above')
-      .mockReturnValueOnce(false)
-      .mockReturnValueOnce(false);
+    storedData = {
+      projectName: 'DemoProject',
+      homepageName: 'Home',
+      rootFolder: './src',
+      distFolder: './dist',
+      dslCli: 'docker',
+      workspaceDsl: 'workspace.dsl',
+      embedMermaidDiagrams: true,
+      pdfCss: '_resources/pdf.css',
+      servePort: 8000,
+      repoName: 'https://github.com/user/repo',
+      webTheme: 'https://theme.css',
+      webSearch: true,
+      docsifyTemplate: '',
+      passwordProtected: false,
+      passwordHash: '',
+      logo: '',
+      logoAlign: 'left',
+      logoPosition: 'above',
+      serve: false,
+      generateWebsite: false,
+    };
 
     const config = await manager.getAllStoredConfig();
 
@@ -567,25 +574,7 @@ describe('ConfigManager', () => {
   });
 
   it('defaults dslCli to structurizr when not docker', async () => {
-    configStoreInstance.get
-      .mockReturnValueOnce('DemoProject')
-      .mockReturnValueOnce('Home')
-      .mockReturnValueOnce('./src')
-      .mockReturnValueOnce('./dist')
-      .mockReturnValueOnce('something-else')
-      .mockReturnValueOnce('workspace.dsl')
-      .mockReturnValueOnce(true)
-      .mockReturnValueOnce('_resources/pdf.css')
-      .mockReturnValueOnce(false)
-      .mockReturnValueOnce(8000)
-      .mockReturnValueOnce(false)
-      .mockReturnValueOnce('')
-      .mockReturnValueOnce(false)
-      .mockReturnValueOnce(false)
-      .mockReturnValueOnce('')
-      .mockReturnValueOnce('left')
-      .mockReturnValueOnce(false)
-      .mockReturnValueOnce(false);
+    storedData = { ...answers, dslCli: 'something-else' };
 
     const config = await manager.getAllStoredConfig();
 
@@ -593,25 +582,7 @@ describe('ConfigManager', () => {
   });
 
   it('maps a legacy structurizr-cli dslCli value to structurizr', async () => {
-    configStoreInstance.get
-      .mockReturnValueOnce('DemoProject')
-      .mockReturnValueOnce('Home')
-      .mockReturnValueOnce('./src')
-      .mockReturnValueOnce('./dist')
-      .mockReturnValueOnce('structurizr-cli')
-      .mockReturnValueOnce('workspace.dsl')
-      .mockReturnValueOnce(true)
-      .mockReturnValueOnce('_resources/pdf.css')
-      .mockReturnValueOnce(false)
-      .mockReturnValueOnce(8000)
-      .mockReturnValueOnce(false)
-      .mockReturnValueOnce('')
-      .mockReturnValueOnce(false)
-      .mockReturnValueOnce(false)
-      .mockReturnValueOnce('')
-      .mockReturnValueOnce('left')
-      .mockReturnValueOnce(false)
-      .mockReturnValueOnce(false);
+    storedData = { ...answers, dslCli: 'structurizr-cli' };
 
     const config = await manager.getAllStoredConfig();
 
@@ -619,21 +590,13 @@ describe('ConfigManager', () => {
   });
 
   it('normalizes logo alignment and position values when reading stored config', async () => {
-    configStoreInstance.get.mockImplementation((key: string) => {
-      if (key === 'logoAlign') return 'center';
-      if (key === 'logoPosition') return 'below';
-      return undefined;
-    });
+    storedData = { logoAlign: 'center', logoPosition: 'below' };
 
     let config = await manager.getAllStoredConfig();
     expect(config.logoAlign).toBe('center');
     expect(config.logoPosition).toBe('below');
 
-    configStoreInstance.get.mockImplementation((key: string) => {
-      if (key === 'logoAlign') return 'right';
-      if (key === 'logoPosition') return 'above';
-      return undefined;
-    });
+    storedData = { logoAlign: 'right', logoPosition: 'above' };
 
     config = await manager.getAllStoredConfig();
     expect(config.logoAlign).toBe('right');
@@ -641,7 +604,7 @@ describe('ConfigManager', () => {
   });
 
   it('defaults the dslCli prompt to docker when docker is configured', async () => {
-    configStoreInstance.get.mockImplementation((key: string) => (key === 'dslCli' ? 'docker' : ''));
+    storedData = { dslCli: 'docker' };
     const promptSpy = vi.spyOn(inquirer, 'prompt').mockResolvedValue({} as BuildConfig);
 
     await manager.setConfig();
@@ -654,9 +617,7 @@ describe('ConfigManager', () => {
   });
 
   it('defaults the dslCli prompt to structurizr for legacy structurizr-cli configs', async () => {
-    configStoreInstance.get.mockImplementation((key: string) =>
-      key === 'dslCli' ? 'structurizr-cli' : '',
-    );
+    storedData = { dslCli: 'structurizr-cli' };
     const promptSpy = vi.spyOn(inquirer, 'prompt').mockResolvedValue({} as BuildConfig);
 
     await manager.setConfig();
@@ -669,24 +630,7 @@ describe('ConfigManager', () => {
   });
 
   it('should print valid number when a `number` config value is a number', () => {
-    configStoreInstance.get
-      .mockReturnValueOnce('DemoProject')
-      .mockReturnValueOnce('Home')
-      .mockReturnValueOnce('./src')
-      .mockReturnValueOnce('./dist')
-      .mockReturnValueOnce('structurizr-cli')
-      .mockReturnValueOnce('workspace.dsl')
-      .mockReturnValueOnce(false)
-      .mockReturnValueOnce('_resources/pdf.css')
-      .mockReturnValueOnce(4000)
-      .mockReturnValueOnce('')
-      .mockReturnValueOnce('')
-      .mockReturnValueOnce(false)
-      .mockReturnValueOnce(false)
-      .mockReturnValueOnce(false)
-      .mockReturnValueOnce(false)
-      .mockReturnValueOnce('')
-      .mockReturnValueOnce('left');
+    storedData = { ...answers, servePort: 4000 };
 
     manager.listConfig();
 
@@ -696,22 +640,7 @@ describe('ConfigManager', () => {
   });
 
   it('should print valid number when a `number` config value is a numeric string', () => {
-    configStoreInstance.get
-      .mockReturnValueOnce('DemoProject')
-      .mockReturnValueOnce('Home')
-      .mockReturnValueOnce('./src')
-      .mockReturnValueOnce('./dist')
-      .mockReturnValueOnce('structurizr-cli')
-      .mockReturnValueOnce('workspace.dsl')
-      .mockReturnValueOnce(false)
-      .mockReturnValueOnce('_resources/pdf.css')
-      .mockReturnValueOnce('4000')
-      .mockReturnValueOnce(false)
-      .mockReturnValueOnce(false)
-      .mockReturnValueOnce(false)
-      .mockReturnValueOnce(false)
-      .mockReturnValueOnce('')
-      .mockReturnValueOnce('left');
+    storedData = { ...answers, servePort: '4000' as unknown as number };
 
     manager.listConfig();
 
@@ -721,23 +650,7 @@ describe('ConfigManager', () => {
   });
 
   it('should print empty when a `number` config value is non-numeric and log an error', () => {
-    configStoreInstance.get
-      .mockReturnValueOnce('DemoProject')
-      .mockReturnValueOnce('Home')
-      .mockReturnValueOnce('./src')
-      .mockReturnValueOnce('./dist')
-      .mockReturnValueOnce('structurizr-cli')
-      .mockReturnValueOnce('workspace.dsl')
-      .mockReturnValueOnce(false)
-      .mockReturnValueOnce('_resources/pdf.css')
-      .mockReturnValueOnce('not-a-number')
-      .mockReturnValueOnce(false)
-      .mockReturnValueOnce(false)
-      .mockReturnValueOnce(false)
-      .mockReturnValueOnce(false)
-      .mockReturnValueOnce(false)
-      .mockReturnValueOnce('')
-      .mockReturnValueOnce('left');
+    storedData = { ...answers, servePort: 'not-a-number' as unknown as number };
 
     manager.listConfig();
 
@@ -748,22 +661,7 @@ describe('ConfigManager', () => {
   });
 
   it('should print empty when a `number` config value is empty string and log an error', () => {
-    configStoreInstance.get
-      .mockReturnValueOnce('DemoProject')
-      .mockReturnValueOnce('Home')
-      .mockReturnValueOnce('./src')
-      .mockReturnValueOnce('./dist')
-      .mockReturnValueOnce('structurizr-cli')
-      .mockReturnValueOnce('workspace.dsl')
-      .mockReturnValueOnce(false)
-      .mockReturnValueOnce('_resources/pdf.css')
-      .mockReturnValueOnce(undefined)
-      .mockReturnValueOnce(false)
-      .mockReturnValueOnce(false)
-      .mockReturnValueOnce(false)
-      .mockReturnValueOnce(false)
-      .mockReturnValueOnce(false)
-      .mockReturnValueOnce(false);
+    storedData = { ...answers, servePort: undefined as unknown as number };
 
     manager.listConfig();
 
@@ -774,10 +672,7 @@ describe('ConfigManager', () => {
   });
 
   it('listConfig correctly prints "No" when a boolean value is false', () => {
-    configStoreInstance.get.mockImplementation((key: string) => {
-      if (key === 'embedMermaidDiagrams') return false;
-      return 'dummy';
-    });
+    storedData = { embedMermaidDiagrams: false };
 
     manager.listConfig();
 
@@ -787,13 +682,12 @@ describe('ConfigManager', () => {
   });
 
   it('preserves false boolean defaults when reconfiguring an existing project', async () => {
-    configStoreInstance.get.mockImplementation((key: string) => {
-      if (key === 'embedMermaidDiagrams') return false;
-      if (key === 'webSearch') return false;
-      if (key === 'passwordProtected') return false;
-      if (key === 'projectName') return 'My Project';
-      return undefined;
-    });
+    storedData = {
+      embedMermaidDiagrams: false,
+      webSearch: false,
+      passwordProtected: false,
+      projectName: 'My Project',
+    };
     const promptSpy = vi.spyOn(inquirer, 'prompt').mockResolvedValue({
       ...answers,
       embedMermaidDiagrams: false,

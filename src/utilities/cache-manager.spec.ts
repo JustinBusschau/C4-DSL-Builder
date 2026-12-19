@@ -108,8 +108,58 @@ describe('CacheManager', () => {
 
     const raw = await fs.readFile(cachePath, 'utf-8');
     const parsed = JSON.parse(raw);
-    expect(parsed).toHaveProperty('version', 1);
-    expect(parsed.files).toHaveProperty(path.resolve(testFilePath));
+    expect(parsed).toHaveProperty('version', 2);
+    expect(parsed.files).toHaveProperty(TEST_FILE_NAME);
+  });
+
+  it('stores file keys relative to the cache directory, not absolute paths', async () => {
+    await cacheManager.markProcessed(testFilePath);
+    await cacheManager.persist();
+
+    const parsed = JSON.parse(await fs.readFile(cachePath, 'utf-8'));
+    expect(parsed.files).toHaveProperty(TEST_FILE_NAME);
+    expect(parsed.files).not.toHaveProperty(path.resolve(testFilePath));
+    for (const key of Object.keys(parsed.files)) {
+      expect(path.isAbsolute(key)).toBe(false);
+    }
+  });
+
+  it('ignores the cache when the fingerprint does not match', async () => {
+    await cacheManager.markProcessed(testFilePath);
+    cacheManager.setFingerprint('fingerprint-a');
+    await cacheManager.persist();
+
+    const freshManager = new CacheManager(cachePath, safeFiles, logger);
+    await freshManager.loadCache('fingerprint-b');
+
+    expect(await freshManager.hasChanged(testFilePath)).toBe(true);
+  });
+
+  it('keeps the cache when the fingerprint matches', async () => {
+    await cacheManager.markProcessed(testFilePath);
+    cacheManager.setFingerprint('fingerprint-a');
+    await cacheManager.persist();
+
+    const freshManager = new CacheManager(cachePath, safeFiles, logger);
+    await freshManager.loadCache('fingerprint-a');
+
+    expect(await freshManager.hasChanged(testFilePath)).toBe(false);
+  });
+
+  it('ignores a version 1 cache written with absolute paths', async () => {
+    const oldCache = JSON.stringify({
+      version: 1,
+      files: { [path.resolve(testFilePath)]: 'stale-hash' },
+    });
+    await fs.writeFile(cachePath, oldCache);
+    const warnSpy = vi.spyOn(logger, 'warn');
+
+    await cacheManager.loadCache();
+
+    expect(warnSpy).toHaveBeenCalledWith(
+      'Cache file version mismatch or corrupt. Ignoring existing cache.',
+    );
+    expect(await cacheManager.hasChanged(testFilePath)).toBe(true);
   });
 
   it('should warn if cache file is empty', async () => {

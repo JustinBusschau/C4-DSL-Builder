@@ -3,7 +3,6 @@ import path from 'node:path';
 import { ProjectCreator } from './project-creator.js';
 import { SafeFiles } from './safe-files.js';
 import { Paths } from './paths.js';
-import Configstore from 'configstore';
 import * as Constants from '../types/constants.js';
 
 const mockLogger = {
@@ -12,13 +11,6 @@ const mockLogger = {
   warn: vi.fn(),
   error: vi.fn(),
   log: vi.fn(),
-};
-
-const configStoreInstance = {
-  get: vi.fn(),
-  set: vi.fn(),
-  delete: vi.fn(),
-  clear: vi.fn(),
 };
 
 vi.mock('./cli-logger.js', () => ({
@@ -34,14 +26,6 @@ vi.mock('./paths.js', () => ({
     };
   }),
 }));
-
-vi.mock('configstore', () => {
-  return {
-    default: vi.fn(function () {
-      return configStoreInstance;
-    }),
-  };
-});
 
 vi.mock('inquirer', () => ({
   default: {
@@ -63,9 +47,11 @@ describe('ProjectCreator', () => {
       pathExists: vi.fn().mockResolvedValue(false),
       createDir: vi.fn().mockResolvedValue(undefined),
       copyFile: vi.fn().mockResolvedValue(undefined),
+      writeFile: vi.fn().mockResolvedValue(undefined),
+      readFileAsString: vi.fn().mockResolvedValue(null),
     } as unknown as SafeFiles;
 
-    creator = new ProjectCreator(safeFiles, new Paths(), Configstore);
+    creator = new ProjectCreator(safeFiles, new Paths());
   });
 
   describe('isValidProjectFolderName', () => {
@@ -139,20 +125,60 @@ describe('ProjectCreator', () => {
         projectPath,
       );
 
-      expect(Configstore).toHaveBeenCalledWith(
-        expect.stringContaining('_'),
-        expect.objectContaining({
-          projectName: 'newproj',
-          rootFolder: Constants.DEFAULT_ROOT,
-          distFolder: Constants.DEFAULT_DIST,
-        }),
-        expect.objectContaining({
-          configPath: path.join(projectPath, Constants.CONFIG_FILENAME),
-        }),
+      expect(safeFiles.writeFile).toHaveBeenCalledWith(
+        path.join(projectPath, Constants.CONFIG_FILENAME),
+        `${JSON.stringify(
+          {
+            projectName: 'newproj',
+            rootFolder: Constants.DEFAULT_ROOT,
+            distFolder: Constants.DEFAULT_DIST,
+          },
+          null,
+          2,
+        )}\n`,
       );
 
       expect(mockLogger.log).toHaveBeenCalledWith(
         expect.stringContaining("Project 'newproj' created successfully"),
+      );
+    });
+
+    it('adds the cache file to the project .gitignore, creating it if needed', async () => {
+      const result = await creator.createNewProject();
+
+      const projectPath = path.resolve(process.cwd(), 'newproj');
+      expect(result).toBe(projectPath);
+
+      expect(safeFiles.writeFile).toHaveBeenCalledWith(
+        path.join(projectPath, '.gitignore'),
+        `${Constants.CACHE_FILENAME}\n`,
+      );
+    });
+
+    it('appends the cache file to an existing .gitignore without duplicating it', async () => {
+      (safeFiles.readFileAsString as Mock).mockResolvedValue('docs/\n');
+
+      await creator.createNewProject();
+
+      const projectPath = path.resolve(process.cwd(), 'newproj');
+      expect(safeFiles.writeFile).toHaveBeenCalledWith(
+        path.join(projectPath, '.gitignore'),
+        `docs/\n${Constants.CACHE_FILENAME}\n`,
+      );
+
+      vi.clearAllMocks();
+      (safeFiles.readFileAsString as Mock).mockResolvedValue(
+        `docs/\n${Constants.CACHE_FILENAME}\n`,
+      );
+      mockPrompt
+        .mockResolvedValueOnce({ projectName: 'newproj2' })
+        .mockResolvedValue({ projectTemplate: 'empty' });
+
+      await creator.createNewProject();
+
+      expect(safeFiles.writeFile).not.toHaveBeenCalledWith(
+        path.join(process.cwd(), 'newproj2', '.gitignore'),
+        expect.anything(),
       );
     });
 

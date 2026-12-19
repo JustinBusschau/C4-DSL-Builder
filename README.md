@@ -506,6 +506,9 @@ You can set it to any of the following (from most to least verbose):
 
 # Changelog
 
+- **v0.3.2**
+  - Correct some render issues in docsify.
+
 - **v0.3.1**
   - Dependency updates
 

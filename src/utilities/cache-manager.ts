@@ -10,7 +10,7 @@ type CacheFileData = {
 };
 
 export class CacheManager {
-  private readonly cacheVersion = 1;
+  private readonly cacheVersion = 2;
   private cache: CacheFileData = { version: this.cacheVersion, files: {} };
 
   constructor(
@@ -63,7 +63,7 @@ export class CacheManager {
     }
 
     const currentHash = this.hashString(content);
-    const cachedHash = this.cache.files[absPath];
+    const cachedHash = this.cache.files[this.cacheKey(absPath)];
 
     return cachedHash !== currentHash;
   }
@@ -77,7 +77,7 @@ export class CacheManager {
     }
 
     const currentHash = this.hashString(content);
-    this.cache.files[absPath] = currentHash;
+    this.cache.files[this.cacheKey(absPath)] = currentHash;
   }
 
   async clearCache(): Promise<void> {
@@ -89,6 +89,10 @@ export class CacheManager {
     const serialized = JSON.stringify(this.cache, null, 2);
     await this.safeFiles.writeFile(this.cacheFilePath, serialized);
     this.logger.info(`Persisted cache to ${this.cacheFilePath}`);
+  }
+
+  private cacheKey(absPath: string): string {
+    return path.relative(path.dirname(path.resolve(this.cacheFilePath)), absPath);
   }
 
   private hashString(content: string): string {

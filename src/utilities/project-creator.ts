@@ -1,6 +1,5 @@
 import inquirer from 'inquirer';
 import path from 'node:path';
-import Configstore from 'configstore';
 import chalk from 'chalk';
 import { CliLogger } from './cli-logger.js';
 import { Paths } from './paths.js';
@@ -25,7 +24,6 @@ export class ProjectCreator {
   constructor(
     private readonly safeFiles: SafeFiles = new SafeFiles(),
     private readonly paths: Paths = new Paths(),
-    private readonly configstoreFactory: typeof Configstore = Configstore,
   ) {
     this.logger = new CliLogger(ProjectCreator.name);
   }
@@ -76,6 +74,16 @@ export class ProjectCreator {
     return projectTemplate;
   }
 
+  private async ensureCacheFileIsIgnored(targetPath: string): Promise<void> {
+    const gitignorePath = path.join(targetPath, '.gitignore');
+    const existing = (await this.safeFiles.readFileAsString(gitignorePath)) ?? '';
+    if (existing.split('\n').some((line) => line.trim() === Constants.CACHE_FILENAME)) {
+      return;
+    }
+    const prefix = existing.trim() ? `${existing.trimEnd()}\n` : '';
+    await this.safeFiles.writeFile(gitignorePath, `${prefix}${Constants.CACHE_FILENAME}\n`);
+  }
+
   private sampleExclusionFilter(templatePath: string): (source: string) => boolean {
     const samplePaths = new Set(
       SAMPLE_DOCUMENT_PATHS.map((item) => path.resolve(templatePath, item)),
@@ -113,17 +121,16 @@ export class ProjectCreator {
         );
       }
 
-      new this.configstoreFactory(
-        process.cwd().split(path.sep).splice(1).join('_'),
-        {
-          projectName: projectName,
-          rootFolder: Constants.DEFAULT_ROOT,
-          distFolder: Constants.DEFAULT_DIST,
-        },
-        {
-          configPath: path.join(targetPath, Constants.CONFIG_FILENAME),
-        },
+      const initialConfig = {
+        projectName: projectName,
+        rootFolder: Constants.DEFAULT_ROOT,
+        distFolder: Constants.DEFAULT_DIST,
+      };
+      await this.safeFiles.writeFile(
+        path.join(targetPath, Constants.CONFIG_FILENAME),
+        `${JSON.stringify(initialConfig, null, 2)}\n`,
       );
+      await this.ensureCacheFileIsIgnored(targetPath);
 
       this.logger.log(chalk.green(`\n✅ Project '${projectName}' created successfully.`));
 
