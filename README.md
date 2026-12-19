@@ -519,6 +519,9 @@ If you host the static files yourself (for example behind nginx, Apache, or Cadd
 
 # Changelog
 
+- **v0.3.3**
+  - Password crypto improvements
+
 - **v0.3.2**
   - Correct some render issues in docsify.
 
